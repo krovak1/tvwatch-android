@@ -1,0 +1,1 @@
+IPTV přehrávač s EPG, filtry, oblíbenými a obrazem v obraze.

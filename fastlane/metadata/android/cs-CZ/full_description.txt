@@ -1,0 +1,7 @@
+TV Watch je IPTV přehrávač pro telefon a tablet. Aplikace neobsahuje žádné kanály – načítá veřejné i vlastní playlisty (M3U).
+
+• více zdrojů playlistů (Free-TV, iptv-org podle země/jazyka/kategorie, vlastní URL)
+• kontrola funkčnosti kanálů při každém spuštění
+• filtry a řazení, oblíbené kanály a vlastní seznamy
+• TV program (EPG): přehled „teď a dál“ a program kanálu na několik dní
+• výběr zvuku a titulků, obraz v obraze, displej nezhasíná při přehrávání

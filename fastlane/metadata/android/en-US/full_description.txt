@@ -1,0 +1,7 @@
+TV Watch is an IPTV player for phones and tablets. The app ships no channels – it loads public or your own M3U playlists.
+
+• multiple playlist sources (Free-TV, iptv-org by country/language/category, custom URLs)
+• channel health check on every start
+• filters and sorting, favourites and custom lists
+• TV guide (EPG): "now and next" overview and multi-day schedule per channel
+• audio/subtitle selection, picture-in-picture, screen stays on during playback
