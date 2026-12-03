@@ -11,6 +11,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
+import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
@@ -414,6 +415,7 @@ class AppVM(app: Application) : AndroidViewModel(app) {
     var playerError by mutableStateOf<String?>(null); private set
     var tracks by mutableStateOf(Tracks.EMPTY); private set
     private var urlIdx = 0
+    private var modeIdx = 0   // 0 = první odhad typu streamu, 1 = druhá možnost
 
     init {
         player.addListener(object : Player.Listener {
@@ -426,8 +428,13 @@ class AppVM(app: Application) : AndroidViewModel(app) {
                 }
                 val ch = current ?: return
                 val urls = listOf(ch.url) + ch.alts
-                if (urlIdx + 1 < urls.size) {
+                if (modeIdx == 0) {
+                    // stejná adresa, druhý způsob rozpoznání (HLS <-> automaticky)
+                    modeIdx = 1
+                    startUrl(urls[urlIdx])
+                } else if (urlIdx + 1 < urls.size) {
                     urlIdx++
+                    modeIdx = 0
                     startUrl(urls[urlIdx])
                 } else {
                     playerError = "Kanál nejde přehrát (${error.errorCodeName})"
@@ -436,8 +443,16 @@ class AppVM(app: Application) : AndroidViewModel(app) {
         })
     }
 
+    /** Adresy bez koncovky (např. stream.php?ch=Nova) jsou většinou HLS – ExoPlayer je ale nepozná sám. */
+    private fun looksProgressive(url: String): Boolean {
+        val path = url.substringBefore('?').lowercase()
+        return listOf(".ts", ".mp4", ".mkv", ".mp3", ".aac", ".flv", ".webm", ".avi").any { path.endsWith(it) }
+    }
+
     private fun startUrl(url: String) {
-        player.setMediaItem(MediaItem.fromUri(url))
+        val hls = (modeIdx == 0) != looksProgressive(url)
+        val item = MediaItem.Builder().setUri(url).apply { if (hls) setMimeType(MimeTypes.APPLICATION_M3U8) }.build()
+        player.setMediaItem(item)
         player.prepare()
         player.playWhenReady = true
     }
@@ -445,6 +460,7 @@ class AppVM(app: Application) : AndroidViewModel(app) {
     fun play(c: Channel) {
         current = c
         urlIdx = 0
+        modeIdx = 0
         playerError = null
         startUrl(c.url)
     }
