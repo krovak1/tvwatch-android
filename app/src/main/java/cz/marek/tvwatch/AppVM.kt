@@ -130,7 +130,7 @@ class AppVM(app: Application) : AndroidViewModel(app) {
     fun addCustom(name: String, url: String, cc: String, epgUrl: String) {
         val id = Sources.customId(name, url)
         if (prefs.custom.any { it.id == id }) return
-        val s = Source(id, name, url, Sources.CAT_CUSTOM, cc = cc.uppercase(), isDefault = true, custom = true, epg = epgUrl)
+        val s = Source(id, name, Sources.rawUrl(url), Sources.CAT_CUSTOM, cc = cc.uppercase(), isDefault = true, custom = true, epg = epgUrl)
         update { it.copy(custom = it.custom + s, enabled = it.enabled + (id to true)) }
         updateAll(only = setOf(id))
     }
@@ -258,7 +258,7 @@ class AppVM(app: Application) : AndroidViewModel(app) {
                     async(Dispatchers.IO) {
                         sem.withPermit {
                             try {
-                                val text = Net.text(s.url)
+                                val text = Net.text(Sources.rawUrl(s.url))
                                 val (ch, ep) = M3u.parse(text)
                                 if (ch.isEmpty()) throw IllegalStateException("v seznamu nejsou žádné kanály")
                                 store.srcFile(s.id).writeText(text)

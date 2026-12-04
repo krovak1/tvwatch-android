@@ -46,6 +46,18 @@ object Sources {
     fun countryName(code: String): String =
         if (code.isBlank()) "neuvedeno" else COUNTRY_NAMES[code.uppercase()] ?: code.uppercase()
 
+    /** Odkaz na stránku souboru na GitHubu (…/blob/…) převede na přímý odkaz (raw). */
+    fun rawUrl(u: String): String {
+        val t = u.trim()
+        Regex("^https?://(?:www\\.)?github\\.com/([^/]+)/([^/]+)/(?:blob|raw)/(.+)$").find(t)?.let {
+            return "https://raw.githubusercontent.com/${it.groupValues[1]}/${it.groupValues[2]}/${it.groupValues[3].substringBefore('#')}"
+        }
+        Regex("^https?://gist\\.github\\.com/([^/]+)/([0-9a-f]+)/?$").find(t)?.let {
+            return "https://gist.githubusercontent.com/${it.groupValues[1]}/${it.groupValues[2]}/raw"
+        }
+        return t
+    }
+
     fun customId(name: String, url: String): String {
         val d = MessageDigest.getInstance("MD5").digest("$name|$url".toByteArray())
         return "c-" + d.joinToString("") { "%02x".format(it) }.take(8)
