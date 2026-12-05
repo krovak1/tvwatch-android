@@ -525,12 +525,12 @@ class AppVM(app: Application) : AndroidViewModel(app) {
     }
 
     fun pcDisconnect() {
-        setRemoteMode(false)
+        enableRemoteMode(false)
         update { it.copy(pcHost = "", pcPin = "", pcName = "") }
         pcState = null
     }
 
-    fun setRemoteMode(on: Boolean) {
+    fun enableRemoteMode(on: Boolean) {
         remoteMode = on && pcInfo != null
         if (remoteMode) player.pause()
     }

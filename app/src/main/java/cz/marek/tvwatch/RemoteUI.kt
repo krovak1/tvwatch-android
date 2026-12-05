@@ -86,7 +86,7 @@ fun PcRemoteSheet(vm: AppVM, onClose: () -> Unit) {
                         Text("Kanály z telefonu přehrávat na PC")
                         Text("Klepnutí na kanál ho spustí na PC (posílá se jen adresa streamu).", fontSize = 11.sp, color = Dim)
                     }
-                    Switch(vm.remoteMode, { vm.setRemoteMode(it) })
+                    Switch(vm.remoteMode, { vm.enableRemoteMode(it) })
                 }
                 vm.current?.let { c ->
                     OutlinedButton(onClick = { vm.pcPlay(c) }, modifier = Modifier.padding(top = 8.dp)) {
