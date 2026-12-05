@@ -28,6 +28,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import org.json.JSONObject
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -489,7 +490,110 @@ class AppVM(app: Application) : AndroidViewModel(app) {
         player.playWhenReady = true
     }
 
+    // ---------------------------------------------------------------- ovládání PC
+    var pcState by mutableStateOf<PcState?>(null); private set
+    var pcMsg by mutableStateOf(""); private set
+    var pcFound by mutableStateOf<List<PcInfo>>(emptyList()); private set
+    var pcScanning by mutableStateOf(false); private set
+    /** Když je zapnuto, kanály z telefonu se přehrávají na PC místo v telefonu. */
+    var remoteMode by mutableStateOf(false); private set
+
+    val pcInfo: PcInfo? get() = if (prefs.pcHost.isBlank()) null else PcInfo(prefs.pcName.ifBlank { prefs.pcHost }, prefs.pcHost, prefs.pcPort)
+
+    fun pcDiscover() {
+        if (pcScanning) return
+        viewModelScope.launch {
+            pcScanning = true; pcMsg = "Hledám počítače v síti…"
+            val r = withContext(Dispatchers.IO) { PcRemote.discover() }
+            pcFound = r
+            pcMsg = if (r.isEmpty()) "Nic nenalezeno – zadej adresu ručně (je v Nastavení PC verze)." else ""
+            pcScanning = false
+        }
+    }
+
+    fun pcConnect(host: String, pin: String, name: String = "") {
+        val h = host.trim()
+        if (h.isEmpty()) return
+        viewModelScope.launch {
+            val pc = PcInfo(name.ifBlank { h }, h, PcRemote.HTTP_PORT)
+            val o = withContext(Dispatchers.IO) { PcRemote.call(pc, pin.trim(), "state") }
+            val st = PcRemote.state(o)
+            if (st == null) { pcMsg = o.optString("error", "Nepodařilo se připojit"); return@launch }
+            update { it.copy(pcHost = h, pcPort = pc.port, pcPin = pin.trim(), pcName = o.optString("name", name.ifBlank { h })) }
+            pcState = st; pcMsg = ""
+        }
+    }
+
+    fun pcDisconnect() {
+        setRemoteMode(false)
+        update { it.copy(pcHost = "", pcPin = "", pcName = "") }
+        pcState = null
+    }
+
+    fun setRemoteMode(on: Boolean) {
+        remoteMode = on && pcInfo != null
+        if (remoteMode) player.pause()
+    }
+
+    private suspend fun pcCall(path: String, body: JSONObject? = null) {
+        val pc = pcInfo ?: return
+        val o = withContext(Dispatchers.IO) { PcRemote.call(pc, prefs.pcPin, path, body) }
+        val st = PcRemote.state(o)
+        if (st != null) { pcState = st; pcMsg = "" } else pcMsg = o.optString("error", "Chyba")
+    }
+
+    fun pcRefresh() { viewModelScope.launch { pcCall("state") } }
+
+    fun pcSend(cmd: String, value: Int? = null) {
+        val b = JSONObject().put("cmd", cmd)
+        if (value != null) b.put("value", value)
+        viewModelScope.launch { pcCall("cmd", b) }
+    }
+
+    /** Pošle kanál na PC (adresa streamu, obraz se nepřenáší). */
+    fun pcPlay(c: Channel) {
+        viewModelScope.launch {
+            pcCall("play", JSONObject().put("url", c.url).put("name", c.name).put("logo", c.logo))
+            if (pcMsg.isEmpty()) status = "Přehrávám na PC: ${c.name}"
+        }
+    }
+
+    // ---------------------------------------------------------------- přehrání na TV (DLNA)
+    var tvFound by mutableStateOf<List<DlnaDevice>>(emptyList()); private set
+    var tvScanning by mutableStateOf(false); private set
+    var tvMsg by mutableStateOf(""); private set
+    /** Kanál vybraný v nabídce „Přehrát na TV…“ (jinak se použije právě přehrávaný). */
+    var castTarget by mutableStateOf<Channel?>(null)
+    private var tvActive: DlnaDevice? = null
+
+    fun tvDiscover() {
+        if (tvScanning) return
+        viewModelScope.launch {
+            tvScanning = true; tvMsg = "Hledám televize v síti…"
+            val r = withContext(Dispatchers.IO) { Dlna.discover() }
+            tvFound = r
+            tvMsg = if (r.isEmpty()) "Nic nenalezeno. TV musí být zapnutá, na stejné Wi-Fi a mít zapnuté DLNA / Media Renderer." else ""
+            tvScanning = false
+        }
+    }
+
+    fun tvPlay(d: DlnaDevice) {
+        val c = castTarget ?: current
+        if (c == null) { tvMsg = "Nejdřív vyber kanál."; return }
+        viewModelScope.launch {
+            tvMsg = "Posílám na ${d.name}…"
+            val err = withContext(Dispatchers.IO) { Dlna.play(d, c.url, c.name) }
+            if (err == null) { tvActive = d; tvMsg = "Hraje na ${d.name}: ${c.name}"; player.pause() } else tvMsg = err
+        }
+    }
+
+    fun tvStop() {
+        val d = tvActive ?: return
+        viewModelScope.launch { withContext(Dispatchers.IO) { Dlna.stop(d) }; tvMsg = "Zastaveno na ${d.name}"; tvActive = null }
+    }
+
     fun play(c: Channel) {
+        if (remoteMode && pcInfo != null) { pcPlay(c); return }
         current = c
         urlIdx = 0
         modeIdx = 0

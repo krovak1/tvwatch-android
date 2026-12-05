@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.pm.ActivityInfo
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -20,6 +21,13 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
@@ -47,12 +55,17 @@ private fun hm(ms: Long) = timeFmt.format(Date(ms))
 @Composable
 fun App(vm: AppVM, onPip: () -> Unit = {}) {
     val cfg = LocalConfiguration.current
-    val wide = cfg.screenWidthDp >= 720 || cfg.screenWidthDp > cfg.screenHeightDp
+    val ctx = LocalContext.current
+    val tv = remember { (ctx.getSystemService(android.content.Context.UI_MODE_SERVICE) as? android.app.UiModeManager)?.currentModeType == android.content.res.Configuration.UI_MODE_TYPE_TELEVISION }
+    val wide = tv || cfg.screenWidthDp >= 720 || cfg.screenWidthDp > cfg.screenHeightDp
     var fullscreen by remember { mutableStateOf(false) }
     var showFilter by remember { mutableStateOf(false) }
     var showSources by remember { mutableStateOf(false) }
+    var showPc by remember { mutableStateOf(false) }
     var program by remember { mutableStateOf<Pair<Channel?, Int>?>(null) }
     ApplyFullscreen(fullscreen)
+    // Android TV: po výběru kanálu se rovnou přejde na celou obrazovku
+    LaunchedEffect(vm.current?.url) { if (tv && vm.current != null) fullscreen = true }
     KeepAwake(vm.current != null && (vm.playing || vm.buffering))
     androidx.activity.compose.BackHandler(enabled = fullscreen) { fullscreen = false }
 
@@ -60,21 +73,33 @@ fun App(vm: AppVM, onPip: () -> Unit = {}) {
         if (vm.inPip) {
             PlayerPane(vm, true, {}, Modifier.fillMaxSize(), pip = true)
         } else if (fullscreen) {
-            PlayerPane(vm, true, { fullscreen = false }, Modifier.fillMaxSize(), onPip = onPip)
+            val fr = remember { FocusRequester() }
+            LaunchedEffect(Unit) { runCatching { fr.requestFocus() } }
+            PlayerPane(vm, true, { fullscreen = false },
+                Modifier.fillMaxSize().focusRequester(fr).focusable().onKeyEvent { e ->
+                    if (e.type != KeyEventType.KeyDown) return@onKeyEvent false
+                    when (e.key) {
+                        Key.DirectionUp, Key.ChannelUp -> { vm.step(-1); true }
+                        Key.DirectionDown, Key.ChannelDown -> { vm.step(1); true }
+                        Key.DirectionCenter, Key.Enter, Key.MediaPlayPause -> { vm.togglePlay(); true }
+                        else -> false
+                    }
+                }, onPip = onPip)
         } else if (wide) {
             Row(Modifier.fillMaxSize().safeDrawingPadding()) {
-                ChannelPane(vm, { showFilter = true }, { showSources = true }, { program = null to ((program?.second ?: 0) + 1) }, Modifier.width(380.dp).fillMaxHeight())
+                ChannelPane(vm, { showFilter = true }, { showSources = true }, { showPc = true }, { program = null to ((program?.second ?: 0) + 1) }, Modifier.width(380.dp).fillMaxHeight())
                 PlayerPane(vm, false, { fullscreen = true }, Modifier.weight(1f).fillMaxHeight(), onPip = onPip, onProgram = { program = vm.current to 0 })
             }
         } else {
             Column(Modifier.fillMaxSize().safeDrawingPadding()) {
                 PlayerPane(vm, false, { fullscreen = true }, Modifier.fillMaxWidth().aspectRatio(16f / 9f), onPip = onPip, onProgram = { program = vm.current to 0 })
-                ChannelPane(vm, { showFilter = true }, { showSources = true }, { program = null to ((program?.second ?: 0) + 1) }, Modifier.weight(1f).fillMaxWidth())
+                ChannelPane(vm, { showFilter = true }, { showSources = true }, { showPc = true }, { program = null to ((program?.second ?: 0) + 1) }, Modifier.weight(1f).fillMaxWidth())
             }
         }
     }
     if (showFilter) FilterSheet(vm) { showFilter = false }
     if (showSources) SourcesDialog(vm) { showSources = false }
+    if (showPc) PcRemoteSheet(vm) { showPc = false; vm.castTarget = null }
     program?.let { (ch, k) -> key(k) { ProgramScreen(vm, ch) { program = null } } }
 }
 
@@ -107,7 +132,7 @@ private fun ApplyFullscreen(on: Boolean) {
 
 // ------------------------------------------------------------------ seznam kanálů
 @Composable
-private fun ChannelPane(vm: AppVM, onFilter: () -> Unit, onSources: () -> Unit, onProgram: () -> Unit, modifier: Modifier) {
+private fun ChannelPane(vm: AppVM, onFilter: () -> Unit, onSources: () -> Unit, onPc: () -> Unit, onProgram: () -> Unit, modifier: Modifier) {
     var menuFor by remember { mutableStateOf<Channel?>(null) }
     var newList by remember { mutableStateOf(false) }
     var sortMenu by remember { mutableStateOf(false) }
@@ -140,6 +165,7 @@ private fun ChannelPane(vm: AppVM, onFilter: () -> Unit, onSources: () -> Unit, 
                 }
             }
             IconButton(onClick = onProgram) { Icon(Icons.Default.CalendarMonth, "TV program") }
+            IconButton(onClick = onPc) { Icon(Icons.Default.Computer, "Ovládání PC", tint = if (vm.remoteMode) Accent else Dim) }
             IconButton(onClick = onSources) { Icon(Icons.Default.Settings, "Zdroje") }
         }
 
@@ -213,6 +239,14 @@ private fun ChannelPane(vm: AppVM, onFilter: () -> Unit, onSources: () -> Unit, 
                     TextButton(onClick = { vm.toggleFav(c) }) {
                         Icon(if (vm.isFav(c)) Icons.Default.Star else Icons.Default.StarBorder, null)
                         Spacer(Modifier.width(8.dp)); Text(if (vm.isFav(c)) "Odebrat z oblíbených" else "Přidat do oblíbených")
+                    }
+                    TextButton(onClick = { vm.castTarget = c; menuFor = null; onPc() }) {
+                        Icon(Icons.Default.Tv, null)
+                        Spacer(Modifier.width(8.dp)); Text("Přehrát na TV…")
+                    }
+                    if (vm.pcInfo != null) TextButton(onClick = { vm.pcPlay(c); menuFor = null }) {
+                        Icon(Icons.Default.Computer, null)
+                        Spacer(Modifier.width(8.dp)); Text("Přehrát na PC")
                     }
                     vm.prefs.lists.keys.forEach { n ->
                         TextButton(onClick = { vm.toggleInList(n, c) }) {
