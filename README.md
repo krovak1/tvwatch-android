@@ -27,11 +27,11 @@ Alternativa: otevři složku v Android Studiu a spusť ▶.
 Poznámka: kód vznikl bez možnosti kompilace v sandboxu – při chybě buildu pošli výpis a opravím.
 
 ## Vydání (GitHub Actions)
-`git tag v3.3 && git push --tags` → workflow sestaví APK a přiloží ho k Release.
+`git tag v3.4 && git push --tags` → workflow sestaví APK a přiloží ho k Release.
 Pozn.: release APK je zatím podepsané ladicím klíčem; pro obchody (Play, F-Droid) je potřeba vlastní klíč.
 Desktop verze (Linux/Windows): repozitář `tvwatch-desktop`. Licence: MIT.
 
-## Ovládání PC, Android TV a přehrání na TV (verze 1.1)
+## Ovládání PC, Android TV a přehrání na TV (verze 3.4)
 - **Ovládání PC verze:** ikona počítače v horní liště → vyber PC (najde se sám) nebo zadej IP, opiš PIN z PC (Nastavení → Vzdálené ovládání). Pak ovládáš kanály, pauzu, hlasitost, celou obrazovku. Přepínač „Kanály z telefonu přehrávat na PC“ pošle na PC adresu streamu.
 - **Přehrát na TV (DLNA):** dlouhý stisk na kanálu → „Přehrát na TV…“ → vyber televizi. TV musí být na stejné Wi-Fi a mít zapnuté DLNA / Media Renderer.
 - **Android TV:** aplikace se objeví v nabídce TV, ovládá se dálkovým ovladačem (nahoru/dolů = kanál, OK = pauza).
