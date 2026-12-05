@@ -9,6 +9,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
+import androidx.lifecycle.Lifecycle
 
 class MainActivity : ComponentActivity() {
     private val vm: AppVM by viewModels()
@@ -47,11 +48,14 @@ class MainActivity : ComponentActivity() {
     override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
         vm.inPip = isInPictureInPictureMode
+        // Okno PiP zavřené křížkem: aktivita je už jen CREATED (zastavená) – přehrávání zastavit
+        if (!isInPictureInPictureMode && lifecycle.currentState == Lifecycle.State.CREATED) vm.player.pause()
     }
 
     override fun onStop() {
         super.onStop()
-        // v PiP okně video běží dál; pauza jen když aplikace skutečně zmizí
-        if (!isInPictureInPictureMode) vm.player.pause()
+        // Do PiP se aktivita jen pozastaví (onStop nepřijde). Když onStop přijde, aplikace zmizela
+        // (Domů, zámek, zavření PiP křížkem) → přehrávání se zastaví, nehraje se dál na pozadí.
+        vm.player.pause()
     }
 }

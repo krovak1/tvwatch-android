@@ -43,6 +43,21 @@ object Sources {
         "travel" to "Cestování", "weather" to "Počasí", "animation" to "Animované",
     )
 
+    fun normCc(c: String): String = c.trim().uppercase().let { if (it == "GB") "UK" else it }
+
+    /** Seznamy zemí: klíč ("c:CZSK", "c:CZ", …) a popisek. Česko+Slovensko dohromady první, pak CZ, SK, ostatní podle abecedy. */
+    val countryLists: List<Pair<String, String>> by lazy {
+        val rest = IPTV_COUNTRIES.map { it.uppercase() }.filter { it != "CZ" && it != "SK" }
+            .sortedBy { countryName(it).lowercase() }
+        listOf("c:CZSK" to "CZ + SK", "c:CZ" to "Česko", "c:SK" to "Slovensko") +
+            rest.map { "c:$it" to countryName(it) }
+    }
+
+    fun listCountries(key: String): Set<String> = when (val c = key.removePrefix("c:")) {
+        "CZSK" -> setOf("CZ", "SK")
+        else -> setOf(normCc(c))
+    }
+
     fun countryName(code: String): String =
         if (code.isBlank()) "neuvedeno" else COUNTRY_NAMES[code.uppercase()] ?: code.uppercase()
 

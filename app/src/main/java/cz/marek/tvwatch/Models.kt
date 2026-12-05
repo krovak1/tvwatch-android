@@ -52,6 +52,7 @@ data class Prefs(
     val updateOnStart: Boolean = true,
     val hideDead: Boolean = true,
     val epgCountries: String = "cz,sk",
+    val browsed: List<String> = emptyList(),   // země otevřené v Seznamech (zdroj se zapne sám)
 )
 
 enum class Section { ALL, FAV, LISTS }

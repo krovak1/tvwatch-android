@@ -35,6 +35,7 @@ class Store(private val ctx: Context) {
         o.put("lists", li)
         o.put("filter", filterToJson(p.filter))
         o.put("updateOnStart", p.updateOnStart).put("hideDead", p.hideDead).put("epgCountries", p.epgCountries)
+        o.put("browsed", p.browsed.toJson())
         sp.edit().putString("prefs", o.toString()).apply()
     }
 
@@ -57,6 +58,7 @@ class Store(private val ctx: Context) {
             updateOnStart = o.optBoolean("updateOnStart", true),
             hideDead = o.optBoolean("hideDead", true),
             epgCountries = o.optString("epgCountries", "cz,sk"),
+            browsed = o.optJSONArray("browsed")?.strings() ?: emptyList(),
         )
     } catch (_: Exception) {
         Prefs()

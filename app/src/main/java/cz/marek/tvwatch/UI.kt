@@ -156,15 +156,22 @@ private fun ChannelPane(vm: AppVM, onFilter: () -> Unit, onSources: () -> Unit, 
             ) {
                 vm.prefs.lists.keys.forEach { n ->
                     FilterChip(
-                        selected = vm.listSel == n, onClick = { vm.listSel = n },
-                        label = { Text("$n (${vm.prefs.lists[n]?.size ?: 0})") },
-                        trailingIcon = if (vm.listSel == n) ({
+                        selected = vm.listSel == "u:$n", onClick = { vm.selectList("u:$n") },
+                        label = { Text("★ $n (${vm.prefs.lists[n]?.size ?: 0})") },
+                        trailingIcon = if (vm.listSel == "u:$n") ({
                             Icon(Icons.Default.Close, "Smazat", Modifier.size(16.dp).clickable { vm.deleteList(n) })
                         }) else null,
                     )
                 }
                 AssistChip(onClick = { newList = true }, label = { Text("Nový") }, leadingIcon = { Icon(Icons.Default.Add, null) })
+                for ((key, label) in Sources.countryLists) {
+                    FilterChip(selected = vm.listSel == key, onClick = { vm.selectList(key) }, label = { Text(label) })
+                }
             }
+            Text(
+                vm.listInfo(list.size), Modifier.padding(horizontal = 12.dp), fontSize = 11.sp, color = Dim,
+                maxLines = 2, overflow = TextOverflow.Ellipsis,
+            )
         }
 
         val prog = vm.progress
@@ -182,7 +189,7 @@ private fun ChannelPane(vm: AppVM, onFilter: () -> Unit, onSources: () -> Unit, 
                     when {
                         vm.busy && vm.channels.isEmpty() -> "Načítám kanály…"
                         vm.tab == Section.FAV -> "Zatím žádné oblíbené – podrž prst na kanálu."
-                        vm.tab == Section.LISTS -> "Vytvoř seznam a přidej kanály dlouhým stiskem."
+                        vm.tab == Section.LISTS -> "V tomto seznamu nejsou žádné kanály."
                         else -> "Nic nenalezeno. Zkus upravit filtry nebo zdroje."
                     }, color = Dim, modifier = Modifier.padding(24.dp),
                 )

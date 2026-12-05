@@ -45,7 +45,8 @@ class AppVM(app: Application) : AndroidViewModel(app) {
     }
 
     val allSources: List<Source> get() = Sources.catalog + prefs.custom
-    fun isEnabled(s: Source) = prefs.enabled[s.id] ?: s.isDefault
+    fun isEnabled(s: Source) = (prefs.enabled[s.id] ?: s.isDefault) ||
+        (s.cat == Sources.CAT_COUNTRY && Sources.normCc(s.cc) in prefs.browsed)
     private fun enabledSources() = allSources.filter { isEnabled(it) }
 
     // ---------------------------------------------------------------- data
@@ -66,7 +67,7 @@ class AppVM(app: Application) : AndroidViewModel(app) {
     // ---------------------------------------------------------------- UI stav
     var tab by mutableStateOf(Section.ALL)
     var query by mutableStateOf("")
-    var listSel by mutableStateOf("")
+    var listSel by mutableStateOf("c:CZSK")   // "c:CZSK" / "c:CZ" … = seznam země, "u:název" = vlastní seznam
 
     val visible: List<Channel> by derivedStateOf { computeVisible() }
 
@@ -80,7 +81,11 @@ class AppVM(app: Application) : AndroidViewModel(app) {
         val q = query.trim().lowercase()
         val pool: List<Channel> = when (tab) {
             Section.FAV -> prefs.favs.mapNotNull { channelIndex[it] }.distinct()
-            Section.LISTS -> (prefs.lists[listSel] ?: emptyList()).mapNotNull { channelIndex[it] }.distinct()
+            Section.LISTS ->
+                if (listSel.startsWith("c:")) {
+                    val ccs = Sources.listCountries(listSel)
+                    channels.filter { Sources.normCc(it.country) in ccs }
+                } else (prefs.lists[listSel.removePrefix("u:")] ?: emptyList()).mapNotNull { channelIndex[it] }.distinct()
             Section.ALL -> channels
         }
         val epgOk = epg.isNotEmpty()
@@ -89,7 +94,7 @@ class AppVM(app: Application) : AndroidViewModel(app) {
             when {
                 q.isNotEmpty() && !(c.name.lowercase().contains(q) || c.group.lowercase().contains(q) ||
                     Sources.countryName(c.country).lowercase().contains(q) || c.country.lowercase() == q) -> false
-                tab == Section.ALL && prefs.hideDead && h == false -> false
+                (tab == Section.ALL || (tab == Section.LISTS && listSel.startsWith("c:"))) && prefs.hideDead && h == false -> false
                 f.srcs.isNotEmpty() && c.srcs.none { it in f.srcs } -> false
                 f.countries.isNotEmpty() && c.country !in f.countries -> false
                 f.groups.isNotEmpty() && c.group !in f.groups -> false
@@ -156,12 +161,39 @@ class AppVM(app: Application) : AndroidViewModel(app) {
         val n = name.trim()
         if (n.isEmpty() || prefs.lists.containsKey(n)) return
         update { it.copy(lists = it.lists + (n to emptyList())) }
-        listSel = n
+        listSel = "u:$n"
     }
 
     fun deleteList(name: String) {
         update { it.copy(lists = it.lists - name) }
-        if (listSel == name) listSel = prefs.lists.keys.firstOrNull() ?: ""
+        if (listSel == "u:$name") listSel = "c:CZSK"
+    }
+
+    /** Výběr seznamu v záložce Seznamy. Země, která není zapnutá, se sama zapne a stáhne. */
+    fun selectList(key: String) {
+        listSel = key
+        if (!key.startsWith("c:")) return
+        for (cc in Sources.listCountries(key)) {
+            val src = Sources.catalog.firstOrNull { it.cat == Sources.CAT_COUNTRY && Sources.normCc(it.cc) == cc } ?: continue
+            if (isEnabled(src)) continue
+            update { it.copy(browsed = (it.browsed.filter { b -> b != cc } + cc).takeLast(5)) }
+            updateAll(only = setOf(src.id))
+        }
+    }
+
+    /** Řádek pod výběrem seznamu: počet kanálů, funkčních a nefunkčních. */
+    fun listInfo(shown: Int): String {
+        if (!listSel.startsWith("c:")) {
+            val n = prefs.lists[listSel.removePrefix("u:")]?.size ?: 0
+            return if (n == 0) "Seznam je prázdný – kanál přidáš dlouhým stiskem v záložce Vše." else "Vlastní seznam: $n kanálů"
+        }
+        val ccs = Sources.listCountries(listSel)
+        val pool = channels.filter { Sources.normCc(it.country) in ccs }
+        val names = ccs.joinToString(" + ") { Sources.countryName(it) }
+        if (pool.isEmpty()) return if (busy) "Kanály země se načítají… ($names)" else "Žádné kanály pro: $names"
+        val ok = pool.count { health[it.url] == true }
+        val dead = pool.count { health[it.url] == false }
+        return "$names: ${pool.size} kanálů • funkčních $ok • nefunkčních $dead" + if (shown != pool.size) " • zobrazeno $shown" else ""
     }
 
     fun toggleInList(name: String, c: Channel) = update {
