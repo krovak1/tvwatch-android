@@ -79,7 +79,7 @@ fun App(vm: AppVM, onPip: () -> Unit = {}) {
     KeepAwake(vm.current != null && (vm.playing || vm.buffering))
     androidx.activity.compose.BackHandler(enabled = fullscreen) { fullscreen = false }
 
-    Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+    Surface(Modifier.fillMaxSize().background(bgBrush()), color = Color.Transparent, contentColor = MaterialTheme.colorScheme.onBackground) {
         if (vm.inPip) {
             PlayerPane(vm, true, {}, Modifier.fillMaxSize(), pip = true)
         } else if (fullscreen) {
@@ -146,18 +146,25 @@ private fun ChannelPane(vm: AppVM, onFilter: () -> Unit, onSources: () -> Unit, 
     var menuFor by remember { mutableStateOf<Channel?>(null) }
     var newList by remember { mutableStateOf(false) }
     var sortMenu by remember { mutableStateOf(false) }
+    var searchOpen by remember { mutableStateOf(vm.query.isNotEmpty()) }
     val f = vm.prefs.filter
     val list = vm.visible
 
     Column(modifier) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            OutlinedTextField(
-                value = vm.query, onValueChange = { vm.query = it },
-                modifier = Modifier.weight(1f), singleLine = true,
-                placeholder = { Text("Hledat kanál…") },
-                leadingIcon = { Icon(Icons.Default.Search, null) },
-                shape = RoundedCornerShape(24.dp),
-            )
+        Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
+            if (searchOpen) {
+                val fr = remember { FocusRequester() }
+                LaunchedEffect(Unit) { runCatching { fr.requestFocus() } }
+                OutlinedTextField(
+                    value = vm.query, onValueChange = { vm.query = it },
+                    modifier = Modifier.weight(1f).padding(vertical = 4.dp).focusRequester(fr), singleLine = true,
+                    placeholder = { Text("Hledat kanál…", maxLines = 1) },
+                    leadingIcon = { Icon(Icons.Default.Search, null) },
+                    shape = RoundedCornerShape(24.dp),
+                )
+                IconButton(onClick = { vm.query = ""; searchOpen = false }) { Icon(Icons.Default.Close, "Zavřít hledání") }
+            } else {
+            IconButton(onClick = { searchOpen = true }) { Icon(Icons.Default.Search, "Hledat", tint = Dim) }
             Box {
                 IconButton(onClick = { sortMenu = true }) {
                     Icon(Icons.Default.SortByAlpha, "Řazení", tint = if (f.sort != "list") Accent else Dim)
@@ -176,7 +183,9 @@ private fun ChannelPane(vm: AppVM, onFilter: () -> Unit, onSources: () -> Unit, 
             }
             IconButton(onClick = onProgram) { Icon(Icons.Default.CalendarMonth, "TV program") }
             IconButton(onClick = onPc) { Icon(Icons.Default.Computer, "Ovládání PC", tint = if (vm.remoteMode) Accent else Dim) }
+            IconButton(onClick = { vm.setTheme(nextTheme(vm.prefs.theme)) }) { Icon(Icons.Default.Palette, "Motiv", tint = Dim) }
             IconButton(onClick = onSources) { Icon(Icons.Default.Settings, "Zdroje") }
+            }
         }
 
         TabRow(selectedTabIndex = vm.tab.ordinal, containerColor = Color.Transparent) {
@@ -295,13 +304,14 @@ private fun ChannelRow(vm: AppVM, c: Channel, selected: Boolean, onClick: () -> 
     val h = vm.health[c.url]
     val now = vm.nowProg(c)
     Row(
-        Modifier.fillMaxWidth()
-            .background(if (selected) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent)
+        Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 1.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .background(if (selected) Sel else Color.Transparent)
             .combinedClickable(onClick = onClick, onLongClick = onLong)
-            .padding(horizontal = 12.dp, vertical = 8.dp),
+            .padding(horizontal = 10.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(Modifier.size(44.dp).clip(RoundedCornerShape(8.dp)).background(Surface2), Alignment.Center) {
+        Box(Modifier.size(44.dp).clip(RoundedCornerShape(12.dp)).background(Surface2), Alignment.Center) {
             if (c.logo.isNotEmpty()) AsyncImage(c.logo, null, Modifier.fillMaxSize().padding(4.dp), contentScale = ContentScale.Fit)
             else Text(c.name.take(2).uppercase(), fontWeight = FontWeight.Bold, color = Dim)
         }
@@ -491,6 +501,10 @@ private fun SourcesDialog(vm: AppVM, onClose: () -> Unit) {
     ModalBottomSheet(onDismissRequest = onClose) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 32.dp)) {
             Text("Zdroje a nastavení", fontSize = 20.sp, fontWeight = FontWeight.Bold)
+            Sect("Vzhled")
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                PALETTES.forEach { p -> FilterChip(vm.prefs.theme == p.key, { vm.setTheme(p.key) }, { Text(p.label) }) }
+            }
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 8.dp)) {
                 Text("Aktualizovat při spuštění", Modifier.weight(1f))
                 Switch(vm.prefs.updateOnStart, { vm.setUpdateOnStart(it) })

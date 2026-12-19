@@ -57,7 +57,7 @@ fun ProgramScreen(vm: AppVM, initial: Channel?, onClose: () -> Unit) {
         onDismissRequest = { if (sel != null && initial == null) sel = null else onClose() },
         properties = DialogProperties(usePlatformDefaultWidth = false),
     ) {
-        Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+        Surface(Modifier.fillMaxSize().background(bgBrush()), color = Color.Transparent, contentColor = MaterialTheme.colorScheme.onBackground) {
             val c = sel
             if (c == null) NowNextList(vm, onOpen = { sel = it }, onClose = onClose)
             else ChannelSchedule(vm, c, onBack = { if (initial == null) sel = null else onClose() }, onPlayed = onClose)

@@ -17,7 +17,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
-        setContent { TVTheme { App(vm, onPip = { enterPip() }) } }
+        setContent { TVTheme(vm.prefs.theme) { App(vm, onPip = { enterPip() }) } }
     }
 
     private fun pipParams(): PictureInPictureParams {

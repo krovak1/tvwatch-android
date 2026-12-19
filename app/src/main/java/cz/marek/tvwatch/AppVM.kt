@@ -58,6 +58,7 @@ class AppVM(app: Application) : AndroidViewModel(app) {
     val health = mutableStateMapOf<String, Boolean>()
     var epg by mutableStateOf<Map<String, List<Prog>>>(emptyMap()); private set
     var nowMs by mutableLongStateOf(System.currentTimeMillis()); private set
+    private var epgTs = 0L
 
     var status by mutableStateOf("")
     var busy by mutableStateOf(false); private set
@@ -151,6 +152,7 @@ class AppVM(app: Application) : AndroidViewModel(app) {
     fun setFilter(f: Filter) = update { it.copy(filter = f) }
     fun setUpdateOnStart(v: Boolean) = update { it.copy(updateOnStart = v) }
     fun setHideDead(v: Boolean) = update { it.copy(hideDead = v) }
+    fun setTheme(k: String) = update { it.copy(theme = k) }
 
     fun isFav(c: Channel) = c.url in prefs.favs || c.alts.any { it in prefs.favs }
     fun toggleFav(c: Channel) = update {
@@ -234,6 +236,8 @@ class AppVM(app: Application) : AndroidViewModel(app) {
             while (true) {
                 delay(30_000)
                 nowMs = System.currentTimeMillis()
+                // program starší než 3 hodiny (nebo prázdný) se sám obnoví
+                if (!epgBusy && !busy && channels.isNotEmpty() && (epg.isEmpty() || nowMs - epgTs > 3 * 3600_000L) && nowMs - epgTs > 10 * 60_000L) loadEpg()
             }
         }
     }
@@ -379,6 +383,8 @@ class AppVM(app: Application) : AndroidViewModel(app) {
             if (c.tvgId.isNotEmpty()) idKeys[Epg.normId(c.tvgId)] = key
             val nk = M3u.norm(c.name)
             if (nk.isNotEmpty()) nameKeys.getOrPut(nk) { ArrayList() }.add(key)
+            val ik = M3u.norm(c.tvgId.substringBefore('.'))
+            if (ik.length >= 3 && ik != nk) nameKeys.getOrPut(ik) { ArrayList() }.add(key)
         }
         val now = System.currentTimeMillis()
         val from = now - 6 * 3600_000L
@@ -434,6 +440,7 @@ class AppVM(app: Application) : AndroidViewModel(app) {
         }
         merged.values.forEach { l -> l.sortBy { it.start } }
         epg = merged
+        epgTs = System.currentTimeMillis()
         epgInfo = "EPG: ${merged.size} kanálů s programem • " + log.joinToString(" | ")
         epgBusy = false
     }

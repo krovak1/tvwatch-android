@@ -53,6 +53,7 @@ data class Prefs(
     val hideDead: Boolean = true,
     val epgCountries: String = "cz,sk",
     val pcHost: String = "", val pcPort: Int = PcRemote.HTTP_PORT, val pcPin: String = "", val pcName: String = "",
+    val theme: String = "dark",                  // dark / light / mussel
     val browsed: List<String> = emptyList(),   // země otevřené v Seznamech (zdroj se zapne sám)
 )
 

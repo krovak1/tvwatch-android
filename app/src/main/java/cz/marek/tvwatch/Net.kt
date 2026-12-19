@@ -154,7 +154,24 @@ object Epg {
                 if (p.name == "channel") {
                     val k = LinkedHashSet<String>()
                     idKeys[normId(curId)]?.let { k.add(it) }
-                    for (n in names) nameKeys[M3u.norm(n)]?.let { k.addAll(it) }
+                    for (n in names + curId.substringBefore('.')) {
+                        val nn = M3u.norm(n)
+                        if (nn.isEmpty()) continue
+                        nameKeys[nn]?.let { k.addAll(it) }
+                    }
+                    if (k.isEmpty()) {
+                        // poslední možnost: shoda na začátek názvu ("ct1" ↔ "ct1sport"), ale ne "ct2" ↔ "ct24"
+                        for (n in names + curId.substringBefore('.')) {
+                            val nn = M3u.norm(n)
+                            if (nn.length < 3) continue
+                            for ((nk, ks) in nameKeys) {
+                                if (nk.length < 3 || nk == nn) continue
+                                val (a, b) = if (nk.length < nn.length) nk to nn else nn to nk
+                                if (b.startsWith(a) && b.length - a.length <= 3 && !b[a.length].isDigit()) { k.addAll(ks); break }
+                            }
+                            if (k.isNotEmpty()) break
+                        }
+                    }
                     if (k.isNotEmpty()) xmlToKeys[curId.trim().lowercase()] = k.toList()
                 } else if (p.name == "programme") {
                     if (keys.isNotEmpty() && stop > from && start < to && start > 0) {

@@ -39,3 +39,7 @@ Desktop verze (Linux/Windows): repozitář `tvwatch-desktop`. Licence: MIT.
 ## Tablet a telefon (3.5)
 - Tablet na výšku: přehrávač nahoře, kanály pod ním ve více sloupcích; tablet/široká obrazovka na šířku: seznam vedle přehrávače (šířka se přizpůsobí).
 - Telefon: otočení na šířku při přehrávání = celá obrazovka, otočení zpět = seznam.
+
+## Vzhled (4.0)
+Stejný designový jazyk jako Stahovač, Strážce, Čistič a TV Watch pro PC: motivy **Tmavý, Světlý, Mušle**
+(tlačítko palety v horní liště seznamu, nebo Nastavení → Vzhled), zaoblené karty kanálů, tyrkysový akcent.

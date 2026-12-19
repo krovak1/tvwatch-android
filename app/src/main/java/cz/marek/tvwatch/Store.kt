@@ -35,7 +35,7 @@ class Store(private val ctx: Context) {
         o.put("lists", li)
         o.put("filter", filterToJson(p.filter))
         o.put("updateOnStart", p.updateOnStart).put("hideDead", p.hideDead).put("epgCountries", p.epgCountries)
-        o.put("browsed", p.browsed.toJson())
+        o.put("browsed", p.browsed.toJson()).put("theme", p.theme)
         o.put("pcHost", p.pcHost).put("pcPort", p.pcPort).put("pcPin", p.pcPin).put("pcName", p.pcName)
         sp.edit().putString("prefs", o.toString()).apply()
     }
@@ -60,6 +60,7 @@ class Store(private val ctx: Context) {
             hideDead = o.optBoolean("hideDead", true),
             epgCountries = o.optString("epgCountries", "cz,sk"),
             browsed = o.optJSONArray("browsed")?.strings() ?: emptyList(),
+            theme = o.optString("theme", "dark"),
             pcHost = o.optString("pcHost"), pcPort = o.optInt("pcPort", PcRemote.HTTP_PORT),
             pcPin = o.optString("pcPin"), pcName = o.optString("pcName"),
         )

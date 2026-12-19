@@ -11,7 +11,8 @@ object M3u {
     private val QHD = Regex("\\b(hd|720p?)\\b", RegexOption.IGNORE_CASE)
     private val QSD = Regex("\\b(sd|576p?|480p?|360p?|240p?)\\b", RegexOption.IGNORE_CASE)
     private val MARKS = Regex("\\p{Mn}+")
-    private val QUALWORDS = Regex("\\b(hd|fhd|uhd|4k|sd|hevc)\\b")
+    private val QUALWORDS = Regex("\\b(hd|fhd|uhd|4k|sd|hq|hevc|h265|h264|1080p|720p|576p|480p)\\b")
+    private val BRACKETS = Regex("[(\\[].*?[)\\]]")
     private val NONALNUM = Regex("[^a-z0-9]+")
 
     fun detectQuality(name: String, url: String): String {
@@ -64,7 +65,7 @@ object M3u {
 
     fun norm(s: String): String {
         val n = Normalizer.normalize(s.lowercase(), Normalizer.Form.NFD).replace(MARKS, "")
-        return n.replace(QUALWORDS, "").replace(NONALNUM, "")
+        return n.replace(BRACKETS, "").replace(QUALWORDS, "").replace(NONALNUM, "")
     }
 
     /** Sloučí kanály se stejným názvem a zemí (HD/SD varianty, záložní URL). */
