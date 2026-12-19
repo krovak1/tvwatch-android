@@ -8,6 +8,9 @@ import androidx.compose.foundation.focusable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -57,15 +60,22 @@ fun App(vm: AppVM, onPip: () -> Unit = {}) {
     val cfg = LocalConfiguration.current
     val ctx = LocalContext.current
     val tv = remember { (ctx.getSystemService(android.content.Context.UI_MODE_SERVICE) as? android.app.UiModeManager)?.currentModeType == android.content.res.Configuration.UI_MODE_TYPE_TELEVISION }
-    val wide = tv || cfg.screenWidthDp >= 720 || cfg.screenWidthDp > cfg.screenHeightDp
+    val landscape = cfg.screenWidthDp > cfg.screenHeightDp
+    val tablet = cfg.smallestScreenWidthDp >= 600
+    // vedle sebe: TV, na šířku, nebo opravdu široká obrazovka; tablet na výšku = přehrávač nahoře, seznam dole (ve sloupcích)
+    val wide = tv || landscape || cfg.screenWidthDp >= 900
+    val compactLandscape = landscape && cfg.screenHeightDp < 480 && !tv     // telefon na šířku
+    val paneWidth = (cfg.screenWidthDp * 0.36f).dp.coerceIn(320.dp, 460.dp)
     var fullscreen by remember { mutableStateOf(false) }
     var showFilter by remember { mutableStateOf(false) }
     var showSources by remember { mutableStateOf(false) }
     var showPc by remember { mutableStateOf(false) }
     var program by remember { mutableStateOf<Pair<Channel?, Int>?>(null) }
     ApplyFullscreen(fullscreen)
+    // Telefon: otočení na šířku při přehrávání = celá obrazovka, otočení zpět = návrat do seznamu
+    LaunchedEffect(compactLandscape) { fullscreen = compactLandscape && vm.current != null }
     // Android TV: po výběru kanálu se rovnou přejde na celou obrazovku
-    LaunchedEffect(vm.current?.url) { if (tv && vm.current != null) fullscreen = true }
+    LaunchedEffect(vm.current?.url) { if ((tv || compactLandscape) && vm.current != null) fullscreen = true }
     KeepAwake(vm.current != null && (vm.playing || vm.buffering))
     androidx.activity.compose.BackHandler(enabled = fullscreen) { fullscreen = false }
 
@@ -87,13 +97,13 @@ fun App(vm: AppVM, onPip: () -> Unit = {}) {
                 }, onPip = onPip)
         } else if (wide) {
             Row(Modifier.fillMaxSize().safeDrawingPadding()) {
-                ChannelPane(vm, { showFilter = true }, { showSources = true }, { showPc = true }, { program = null to ((program?.second ?: 0) + 1) }, Modifier.width(380.dp).fillMaxHeight())
+                ChannelPane(vm, { showFilter = true }, { showSources = true }, { showPc = true }, { program = null to ((program?.second ?: 0) + 1) }, Modifier.width(paneWidth).fillMaxHeight())
                 PlayerPane(vm, false, { fullscreen = true }, Modifier.weight(1f).fillMaxHeight(), onPip = onPip, onProgram = { program = vm.current to 0 })
             }
         } else {
             Column(Modifier.fillMaxSize().safeDrawingPadding()) {
                 PlayerPane(vm, false, { fullscreen = true }, Modifier.fillMaxWidth().aspectRatio(16f / 9f), onPip = onPip, onProgram = { program = vm.current to 0 })
-                ChannelPane(vm, { showFilter = true }, { showSources = true }, { showPc = true }, { program = null to ((program?.second ?: 0) + 1) }, Modifier.weight(1f).fillMaxWidth())
+                ChannelPane(vm, { showFilter = true }, { showSources = true }, { showPc = true }, { program = null to ((program?.second ?: 0) + 1) }, Modifier.weight(1f).fillMaxWidth(), grid = tablet)
             }
         }
     }
@@ -132,7 +142,7 @@ private fun ApplyFullscreen(on: Boolean) {
 
 // ------------------------------------------------------------------ seznam kanálů
 @Composable
-private fun ChannelPane(vm: AppVM, onFilter: () -> Unit, onSources: () -> Unit, onPc: () -> Unit, onProgram: () -> Unit, modifier: Modifier) {
+private fun ChannelPane(vm: AppVM, onFilter: () -> Unit, onSources: () -> Unit, onPc: () -> Unit, onProgram: () -> Unit, modifier: Modifier, grid: Boolean = false) {
     var menuFor by remember { mutableStateOf<Channel?>(null) }
     var newList by remember { mutableStateOf(false) }
     var sortMenu by remember { mutableStateOf(false) }
@@ -221,10 +231,20 @@ private fun ChannelPane(vm: AppVM, onFilter: () -> Unit, onSources: () -> Unit, 
                 )
             }
         } else {
-            LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 16.dp)) {
-                items(list, key = { it.url }) { c ->
-                    ChannelRow(vm, c, vm.current?.url == c.url,
-                        onClick = { vm.play(c) }, onLong = { menuFor = c })
+            if (grid) {
+                // tablet na výšku: kanály ve více sloupcích
+                LazyVerticalGrid(GridCells.Adaptive(320.dp), Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 16.dp)) {
+                    items(list, key = { it.url }) { c ->
+                        ChannelRow(vm, c, vm.current?.url == c.url,
+                            onClick = { vm.play(c) }, onLong = { menuFor = c })
+                    }
+                }
+            } else {
+                LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 16.dp)) {
+                    items(list, key = { it.url }) { c ->
+                        ChannelRow(vm, c, vm.current?.url == c.url,
+                            onClick = { vm.play(c) }, onLong = { menuFor = c })
+                    }
                 }
             }
         }

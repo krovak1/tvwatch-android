@@ -12,8 +12,8 @@ android {
         applicationId = "cz.marek.tvwatch"
         minSdk = 26
         targetSdk = 35
-        versionCode = 3
-        versionName = "3.4"
+        versionCode = 4
+        versionName = "3.5"
     }
 
     buildTypes {
