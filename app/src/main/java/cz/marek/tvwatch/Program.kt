@@ -50,7 +50,7 @@ private fun mins(ms: Long) = ((ms) / 60000).toInt()
 
 /** Celoobrazovkový TV program: přehled „teď a dál“ a program jednoho kanálu na dny dopředu. */
 @Composable
-fun ProgramScreen(vm: AppVM, initial: Channel?, onClose: () -> Unit) {
+fun ProgramScreen(vm: AppVM, initial: Channel?, focus: Prog? = null, onClose: () -> Unit) {
     var sel by remember { mutableStateOf(initial) }
     Dialog(
         onDismissRequest = { if (sel != null && initial == null) sel = null else onClose() },
@@ -59,7 +59,7 @@ fun ProgramScreen(vm: AppVM, initial: Channel?, onClose: () -> Unit) {
         Surface(Modifier.fillMaxSize().background(bgBrush()), color = Color.Transparent, contentColor = MaterialTheme.colorScheme.onBackground) {
             val c = sel
             if (c == null) NowNextList(vm, onOpen = { sel = it }, onClose = onClose)
-            else ChannelSchedule(vm, c, onBack = { if (initial == null) sel = null else onClose() }, onPlayed = onClose)
+            else ChannelSchedule(vm, c, focus, onBack = { if (initial == null) sel = null else onClose() }, onPlayed = onClose)
         }
     }
 }
@@ -115,11 +115,11 @@ private fun NowNextList(vm: AppVM, onOpen: (Channel) -> Unit, onClose: () -> Uni
 }
 
 @Composable
-private fun ChannelSchedule(vm: AppVM, c: Channel, onBack: () -> Unit, onPlayed: () -> Unit) {
+private fun ChannelSchedule(vm: AppVM, c: Channel, focus: Prog?, onBack: () -> Unit, onPlayed: () -> Unit) {
     val now = vm.nowMs
     val all = vm.epgFor(c) ?: emptyList()
-    var day by remember { mutableIntStateOf(0) }
-    var open by remember { mutableStateOf<Prog?>(null) }
+    var day by remember { mutableIntStateOf(if (focus == null) 0 else (0..3).lastOrNull { focus.start >= dayStart(it) } ?: 0) }
+    var open by remember { mutableStateOf(focus) }
     val from = dayStart(day)
     val to = dayStart(day + 1)
     val progs = remember(all, day) { all.filter { it.stop > from && it.start < to } }
@@ -164,6 +164,7 @@ private fun ChannelSchedule(vm: AppVM, c: Channel, onBack: () -> Unit, onPlayed:
                             Text(p.title, fontWeight = if (live) FontWeight.Bold else FontWeight.Normal, color = if (past) Dim else Color.Unspecified, maxLines = 2, overflow = TextOverflow.Ellipsis)
                             Text("${t(p.start)}–${t(p.stop)} • ${mins(p.stop - p.start)} min", fontSize = 11.sp, color = Dim)
                         }
+                        if (!past && remember(vm.shared, p) { vm.sync.jobFor(c, p) } != null) Text("●", color = Bad, modifier = Modifier.padding(end = 6.dp))
                         if (live) Text("TEĎ", fontSize = 11.sp, color = Color.White, modifier = Modifier.clip(RoundedCornerShape(4.dp)).background(Accent).padding(horizontal = 6.dp, vertical = 2.dp))
                     }
                     if (live) {
@@ -185,6 +186,7 @@ private fun ChannelSchedule(vm: AppVM, c: Channel, onBack: () -> Unit, onPlayed:
                     Text("${t(p.start)}–${t(p.stop)} • ${mins(p.stop - p.start)} min", color = Dim, fontSize = 12.sp)
                     Spacer(Modifier.height(8.dp))
                     Text(p.desc.ifBlank { "Bez popisu." }, modifier = Modifier.heightIn(max = 300.dp).verticalScroll(rememberScrollState()))
+                    OrderButton(vm, c, p)
                 }
             },
             confirmButton = { TextButton(onClick = { open = null }) { Text("Zavřít") } },

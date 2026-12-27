@@ -3,6 +3,9 @@
 
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- jen během přihlašování ke cloudu v prohlížeči, aby se nepřerušilo -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
 
     <!-- Android TV: bez dotykové obrazovky, ovládání dálkovým ovladačem -->
     <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
@@ -21,6 +24,7 @@
         <activity
             android:name=".MainActivity"
             android:exported="true"
+            android:launchMode="singleTask"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|keyboard|navigation|uiMode"
             android:supportsPictureInPicture="true"
             android:resizeableActivity="true"
@@ -30,6 +34,14 @@
                 <category android:name="android.intent.category.LAUNCHER" />
                 <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
             </intent-filter>
+            <!-- návrat z prohlížeče po přihlášení ke cloudu -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="tvwatch" android:host="zpet" />
+            </intent-filter>
         </activity>
+        <service android:name=".LoginService" android:exported="false" android:foregroundServiceType="dataSync" />
     </application>
 </manifest>

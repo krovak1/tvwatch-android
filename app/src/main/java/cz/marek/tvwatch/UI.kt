@@ -66,6 +66,7 @@ import java.text.DateFormat
 import java.util.Date
 
 private val timeFmt: DateFormat = DateFormat.getTimeInstance(DateFormat.SHORT)
+private fun dur(ms: Long) = (ms / 1000).let { s -> if (s >= 3600) "%d:%02d:%02d".format(s / 3600, s / 60 % 60, s % 60) else "%d:%02d".format(s / 60, s % 60) }
 private fun hm(ms: Long) = timeFmt.format(Date(ms))
 
 @Composable
@@ -84,6 +85,7 @@ fun App(vm: AppVM, onPip: () -> Unit = {}) {
     var showSources by remember { mutableStateOf(false) }
     var showPc by remember { mutableStateOf(false) }
     var program by remember { mutableStateOf<Pair<Channel?, Int>?>(null) }
+    var focus by remember { mutableStateOf<Prog?>(null) }
     ApplyFullscreen(fullscreen)
     // Telefon: otočení na šířku při přehrávání = celá obrazovka, otočení zpět = návrat do seznamu
     LaunchedEffect(compactLandscape) { fullscreen = compactLandscape && vm.current != null }
@@ -92,6 +94,7 @@ fun App(vm: AppVM, onPip: () -> Unit = {}) {
     KeepAwake(vm.current != null && (vm.playing || vm.buffering))
     androidx.activity.compose.BackHandler(enabled = fullscreen && !showSources) { fullscreen = false }
     androidx.activity.compose.BackHandler(enabled = showSources) { showSources = false }
+    androidx.activity.compose.BackHandler(enabled = !vm.home && !fullscreen && !showSources) { vm.home = true }
 
     Surface(Modifier.fillMaxSize().background(bgBrush()), color = Color.Transparent, contentColor = MaterialTheme.colorScheme.onBackground) {
         if (vm.inPip) {
@@ -111,20 +114,25 @@ fun App(vm: AppVM, onPip: () -> Unit = {}) {
                 }, onPip = onPip)
         } else Column(Modifier.fillMaxSize().safeDrawingPadding()) {
             TopBar(vm, { showFilter = true }, { showPc = true }, { showSources = true })
-            val openProgram = { program = null to ((program?.second ?: 0) + 1) }
-            if (wide) Row(Modifier.weight(1f).padding(end = 14.dp, bottom = 14.dp)) {
-                ChannelPane(vm, { showPc = true }, openProgram, Modifier.width(paneWidth).fillMaxHeight())
-                PlayerPane(vm, false, { fullscreen = true }, Modifier.weight(1f).fillMaxHeight().padding(top = 6.dp).clip(RoundedCornerShape(18.dp)), onPip = onPip, onProgram = { program = vm.current to 0 })
+            val openProgram = { focus = null; program = null to ((program?.second ?: 0) + 1) }
+            val openFor = { c: Channel, p: Prog? -> focus = p; program = c to 0 }
+            val settings = { showSources = true }
+            if ((vm.home || vm.tab == Section.REC) && vm.query.isBlank() && vm.current == null) {
+                // nic nehraje: Domů přes celou šířku, prázdný přehrávač by jen zabíral místo
+                ChannelPane(vm, { showPc = true }, openProgram, openFor, settings, Modifier.weight(1f).fillMaxWidth())
+            } else if (wide) Row(Modifier.weight(1f).padding(end = 14.dp, bottom = 14.dp)) {
+                ChannelPane(vm, { showPc = true }, openProgram, openFor, settings, Modifier.width(paneWidth).fillMaxHeight())
+                PlayerPane(vm, false, { fullscreen = true }, Modifier.weight(1f).fillMaxHeight().padding(top = 6.dp).clip(RoundedCornerShape(18.dp)), onPip = onPip, onProgram = { focus = null; program = vm.current to 0 })
             } else {
-                PlayerPane(vm, false, { fullscreen = true }, Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp).aspectRatio(16f / 9f).clip(RoundedCornerShape(18.dp)), onPip = onPip, onProgram = { program = vm.current to 0 })
-                ChannelPane(vm, { showPc = true }, openProgram, Modifier.weight(1f).fillMaxWidth(), grid = tablet)
+                PlayerPane(vm, false, { fullscreen = true }, Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp).aspectRatio(16f / 9f).clip(RoundedCornerShape(18.dp)), onPip = onPip, onProgram = { focus = null; program = vm.current to 0 })
+                ChannelPane(vm, { showPc = true }, openProgram, openFor, settings, Modifier.weight(1f).fillMaxWidth(), grid = tablet)
             }
         }
         AnimatedVisibility(showSources, enter = slideInHorizontally { it }, exit = slideOutHorizontally { it }) { SettingsScreen(vm) { showSources = false } }
     }
     if (showFilter) FilterSheet(vm) { showFilter = false }
     if (showPc) PcRemoteSheet(vm) { showPc = false; vm.castTarget = null }
-    program?.let { (ch, k) -> key(k) { ProgramScreen(vm, ch) { program = null } } }
+    program?.let { (ch, k) -> key(k) { ProgramScreen(vm, ch, focus) { program = null } } }
 }
 
 /** Dokud video hraje (nebo se načítá), displej nezhasne. */
@@ -215,23 +223,29 @@ fun ChannelLogo(c: Channel, size: Dp) {
 
 // ------------------------------------------------------------------ seznam kanálů
 @Composable
-private fun ChannelPane(vm: AppVM, onPc: () -> Unit, onProgram: () -> Unit, modifier: Modifier, grid: Boolean = false) {
+private fun ChannelPane(vm: AppVM, onPc: () -> Unit, onProgram: () -> Unit, onOpen: (Channel, Prog?) -> Unit, onSettings: () -> Unit, modifier: Modifier, grid: Boolean = false) {
     var menuFor by remember { mutableStateOf<Channel?>(null) }
     var newList by remember { mutableStateOf(false) }
     val list = vm.visible
+    val rec = !vm.home && vm.tab == Section.REC && vm.query.isBlank()
+    val home = vm.home && vm.query.isBlank()          // hledání se vždy ukáže v seznamu kanálů
 
     Column(modifier) {
-        TabRow(selectedTabIndex = vm.tab.ordinal, containerColor = Color.Transparent) {
-            @Composable fun T(on: Boolean, t: String, go: () -> Unit) = Tab(on, go, selectedContentColor = Accent, unselectedContentColor = Dim) {
-                Text(t, maxLines = 1, softWrap = false, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(vertical = 13.dp))
+        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 6.dp)) {
+            @Composable fun T(on: Boolean, t: String, go: () -> Unit) = Box(Modifier.clip(RoundedCornerShape(10.dp)).clickable(onClick = go).padding(horizontal = 8.dp), Alignment.Center) {
+                Text(t, maxLines = 1, softWrap = false, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = if (on) Accent else Dim, modifier = Modifier.padding(vertical = 13.dp))
+                if (on) Box(Modifier.align(Alignment.BottomCenter).width(26.dp).height(3.dp).clip(CircleShape).background(accentBrush()))
             }
-            T(vm.tab == Section.ALL, "Vše") { vm.tab = Section.ALL }
-            T(vm.tab == Section.FAV, "Oblíbené") { vm.tab = Section.FAV }
-            T(vm.tab == Section.LISTS, "Seznamy") { vm.tab = Section.LISTS }
+            T(home, "Domů") { vm.home = true; vm.query = "" }
+            T(!home && vm.tab == Section.ALL, "Vše") { vm.home = false; vm.tab = Section.ALL }
+            T(!home && vm.tab == Section.FAV, "Oblíbené") { vm.home = false; vm.tab = Section.FAV }
+            T(!home && vm.tab == Section.LISTS, "Seznamy") { vm.home = false; vm.tab = Section.LISTS }
             T(false, "Program", onProgram)
+            T(!home && vm.tab == Section.REC, "Nahrávky") { vm.home = false; vm.tab = Section.REC; vm.query = "" }
         }
+        HorizontalDivider(color = Border)
 
-        if (vm.tab == Section.LISTS) {
+        if (!home && vm.tab == Section.LISTS) {
             Row(
                 Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 14.dp, vertical = 6.dp),
                 horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically,
@@ -257,15 +271,17 @@ private fun ChannelPane(vm: AppVM, onPc: () -> Unit, onProgram: () -> Unit, modi
         }
 
         val prog = vm.progress
-        if (vm.busy || vm.status.isNotEmpty()) {
+        if (vm.busy || (!home && !rec && vm.status.isNotEmpty())) {
             if (prog != null) LinearProgressIndicator(progress = { prog.first / prog.second.coerceAtLeast(1).toFloat() }, Modifier.fillMaxWidth().height(2.dp))
             Text(
-                "${vm.status}${if (list.isNotEmpty()) " • zobrazeno ${list.size}" else ""}",
+                "${vm.status}${if (!home && list.isNotEmpty()) " • zobrazeno ${list.size}" else ""}",
                 Modifier.padding(horizontal = 14.dp, vertical = 3.dp), fontSize = 11.sp, color = Dim, maxLines = 1, overflow = TextOverflow.Ellipsis,
             )
         }
 
-        if (list.isEmpty()) {
+        if (home) HomeContent(vm, { menuFor = it }, onOpen, Modifier.fillMaxSize())
+        else if (rec) RecordingsContent(vm, onSettings, Modifier.fillMaxSize())
+        else if (list.isEmpty()) {
             Box(Modifier.fillMaxSize(), Alignment.Center) {
                 Text(
                     when {
@@ -333,7 +349,7 @@ private fun ChannelPane(vm: AppVM, onPc: () -> Unit, onProgram: () -> Unit, modi
 
 private val TILES = mapOf(
     "tv" to grad(0xFF14B8A6, 0xFF0EA5E9), "guide" to grad(0xFFA855F7, 0xFFEC4899), "src" to grad(0xFF22C55E, 0xFF14B8A6),
-    "look" to grad(0xFFEC4899, 0xFFF59E0B), "bad" to grad(0xFFEF4444, 0xFFB91C1C),
+    "cloud" to grad(0xFF38BDF8, 0xFF2563EB), "look" to grad(0xFFEC4899, 0xFFF59E0B), "bad" to grad(0xFFEF4444, 0xFFB91C1C),
 )
 
 private fun grad(a: Long, b: Long) = androidx.compose.ui.graphics.Brush.linearGradient(listOf(Color(a), Color(b)))
@@ -426,17 +442,24 @@ private fun PlayerPane(vm: AppVM, full: Boolean, onToggleFull: () -> Unit, modif
                 if (now != null) Text("Teď: ${hm(now.start)}–${hm(now.stop)}  ${now.title}", fontSize = 12.sp, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 if (next != null) Text("Dál: ${hm(next.start)}  ${next.title}", fontSize = 11.sp, color = Color(0xFFBBBBBB), maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
+            if (vm.vod != null && vm.vodDur > 0) Column(Modifier.align(Alignment.BottomCenter).padding(bottom = 56.dp).fillMaxWidth().background(Color(0x99000000)).padding(horizontal = 14.dp)) {
+                var drag by remember { mutableStateOf<Float?>(null) }
+                val at = drag ?: (vm.vodPos.toFloat() / vm.vodDur).coerceIn(0f, 1f)
+                Slider(at, { drag = it; stamp++ }, valueRange = 0f..1f, onValueChangeFinished = { drag?.let { vm.seekTo((it * vm.vodDur).toLong()) }; drag = null })
+                Text("${dur((at * vm.vodDur).toLong())} / ${dur(vm.vodDur)}", fontSize = 11.sp, color = Color.White, modifier = Modifier.padding(bottom = 4.dp))
+            }
             Row(
                 Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(Color(0x99000000)).padding(4.dp),
                 horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically,
             ) {
-                CtlBtn(Icons.Default.SkipPrevious, "Předchozí") { vm.step(-1); stamp++ }
+                val v = vm.vod != null
+                CtlBtn(if (v) Icons.Default.Replay30 else Icons.Default.SkipPrevious, if (v) "O 30 s zpět" else "Předchozí") { vm.step(-1); stamp++ }
                 Box(Modifier.size(44.dp).clip(CircleShape).background(accentBrush()).clickable { vm.togglePlay(); stamp++ }, Alignment.Center) {
                     Icon(if (vm.playing) Icons.Default.Pause else Icons.Default.PlayArrow, "Přehrát/pauza", tint = Color.White)
                 }
-                CtlBtn(Icons.Default.SkipNext, "Další") { vm.step(1); stamp++ }
+                CtlBtn(if (v) Icons.Default.Forward30 else Icons.Default.SkipNext, if (v) "O 30 s dál" else "Další") { vm.step(1); stamp++ }
                 CtlBtn(if (vm.muted) Icons.Default.VolumeOff else Icons.Default.VolumeUp, "Ztlumit") { vm.toggleMute(); stamp++ }
-                if (c != null) CtlBtn(if (vm.isFav(c)) Icons.Default.Star else Icons.Default.StarBorder, "Oblíbené") { vm.toggleFav(c); stamp++ }
+                if (c != null && !v) CtlBtn(if (vm.isFav(c)) Icons.Default.Star else Icons.Default.StarBorder, "Oblíbené") { vm.toggleFav(c); stamp++ }
                 CtlBtn(Icons.Default.Subtitles, "Zvuk a titulky") { tracksDlg = true }
                 CtlBtn(Icons.Default.PictureInPictureAlt, "Obraz v obraze") { onPip() }
                 CtlBtn(if (full) Icons.Default.FullscreenExit else Icons.Default.Fullscreen, "Celá obrazovka") { onToggleFull() }
@@ -590,6 +613,7 @@ private fun SettingsScreen(vm: AppVM, onClose: () -> Unit) {
                         }
                     }
                 }
+                SetCard("Cloud a server", Icons.Default.Cloud, "cloud") { CloudSettings(vm) }
                 SetCard("Kanály", Icons.Default.Tv, "tv") {
                     Toggle("Aktualizovat při spuštění", vm.prefs.updateOnStart) { vm.setUpdateOnStart(it) }
                     Toggle("Skrýt nefunkční kanály", vm.prefs.hideDead) { vm.setHideDead(it) }

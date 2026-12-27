@@ -13,7 +13,7 @@ data class Channel(
     val alts: List<String> = emptyList(),
 )
 
-data class Prog(val start: Long, val stop: Long, val title: String, val desc: String)
+data class Prog(val start: Long, val stop: Long, val title: String, val desc: String, val cat: String = "")
 
 data class Source(
     val id: String,
@@ -54,7 +54,11 @@ data class Prefs(
     val epgCountries: String = "cz,sk",
     val pcHost: String = "", val pcPort: Int = PcRemote.HTTP_PORT, val pcPin: String = "", val pcName: String = "",
     val theme: String = "dark",                  // dark / light / mussel
+    val recent: List<String> = emptyList(),     // naposledy sledované (adresy), nejnovější první
+    val cloud: String = "",                      // "" = připojený, "pc", "od", "off"
+    val recOnly: Boolean = false,                // sdílet jen nahrávky
+    val homeRows: List<Pair<String, Boolean>> = emptyList(),   // rozložení Domů
     val browsed: List<String> = emptyList(),   // země otevřené v Seznamech (zdroj se zapne sám)
 )
 
-enum class Section { ALL, FAV, LISTS }
+enum class Section { ALL, FAV, LISTS, REC }

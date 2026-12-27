@@ -134,6 +134,7 @@ object Epg {
         var stop = 0L
         var title = ""; var titleRank = 9
         var desc = ""; var descRank = 9
+        var cat = ""; var catRank = 9
         try {
             var ev = p.eventType
             while (ev != XmlPullParser.END_DOCUMENT) {
@@ -152,7 +153,7 @@ object Epg {
                                 stop = ts(p.getAttributeValue(null, "stop") ?: "")
                                 inProg = start > 0 && stop > start && stop > from && start < to
                             }
-                            title = ""; titleRank = 9; desc = ""; descRank = 9
+                            title = ""; titleRank = 9; desc = ""; descRank = 9; cat = ""; catRank = 9
                         }
                         "title" -> if (inProg) {
                             val r = langRank(p.getAttributeValue(null, "lang"))
@@ -164,12 +165,17 @@ object Epg {
                             val t = p.nextText().trim()
                             if (r < descRank && t.isNotEmpty()) { desc = t.take(1200); descRank = r }
                         }
+                        "category" -> if (inProg) {
+                            val r = langRank(p.getAttributeValue(null, "lang"))
+                            val t = p.nextText().trim()
+                            if (r < catRank && t.isNotEmpty()) { cat = t.take(60); catRank = r }
+                        }
                     }
                 } else if (ev == XmlPullParser.END_TAG) {
                     if (p.name == "channel") {
                         if (id.isNotEmpty()) wants[id] = col.wants(cc, id, names)
                     } else if (p.name == "programme" && inProg) {
-                        res.getOrPut(id) { ArrayList() }.add(Prog(start, stop, title, desc))
+                        res.getOrPut(id) { ArrayList() }.add(Prog(start, stop, title, desc, cat))
                         inProg = false
                     }
                 }

@@ -3,6 +3,7 @@ package cz.marek.tvwatch
 import android.app.Application
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -45,6 +46,7 @@ class AppVM(app: Application) : AndroidViewModel(app) {
     private fun update(block: (Prefs) -> Prefs) {
         prefs = block(prefs)
         store.save(prefs)
+        if (!applying) pushSoon()
     }
 
     val allSources: List<Source> get() = Sources.catalog + prefs.custom
@@ -69,6 +71,7 @@ class AppVM(app: Application) : AndroidViewModel(app) {
     var epgBusy by mutableStateOf(false); private set
 
     // ---------------------------------------------------------------- UI stav
+    var home by mutableStateOf(true)          // první záložka Domů
     var tab by mutableStateOf(Section.ALL)
     var query by mutableStateOf("")
     var listSel by mutableStateOf("c:CZSK")   // "c:CZSK" / "c:CZ" … = seznam země, "u:název" = vlastní seznam
@@ -90,7 +93,7 @@ class AppVM(app: Application) : AndroidViewModel(app) {
                     val ccs = Sources.listCountries(listSel)
                     channels.filter { Sources.normCc(it.country) in ccs }
                 } else (prefs.lists[listSel.removePrefix("u:")] ?: emptyList()).mapNotNull { channelIndex[it] }.distinct()
-            Section.ALL -> channels
+            Section.ALL, Section.REC -> channels
         }
         val epgOk = epg.isNotEmpty()
         val rows = pool.filter { c ->
@@ -282,6 +285,7 @@ class AppVM(app: Application) : AndroidViewModel(app) {
         channelIndex = idx
         headerEpg = hdr
         channels = merged
+        if (!seeded) pushSoon()
     }
 
     fun updateAll(only: Set<String>? = null) {
@@ -501,10 +505,17 @@ class AppVM(app: Application) : AndroidViewModel(app) {
         if (current == null || !player.playWhenReady || waiting || player.playbackState == Player.STATE_IDLE ||
             player.playbackSuppressionReason != Player.PLAYBACK_SUPPRESSION_REASON_NONE) { lastMove = now; return }
         if (player.playbackState == Player.STATE_ENDED) {
-            if (player.isCurrentMediaItemSeekable && !player.isCurrentMediaItemLive && player.duration > 0) return   // běžné video skončilo
+            if (player.isCurrentMediaItemSeekable && !player.isCurrentMediaItemLive && player.duration > 0) {   // běžné video skončilo
+                if (vod != null) { vodPos = 0; savePos(done = true); player.pause() }
+                return
+            }
             recover("vysílání se přerušilo"); return
         }
         val pos = player.currentPosition
+        if (vod != null && player.playbackState == Player.STATE_READY) {
+            vodPos = pos; vodDur = player.duration.coerceAtLeast(0)
+            if (now - posSaved > 60_000) savePos()
+        }
         if (player.isPlaying && pos != lastPos) {
             lastPos = pos; lastMove = now
             if (goodSince == 0L) goodSince = now
@@ -516,6 +527,11 @@ class AppVM(app: Application) : AndroidViewModel(app) {
     private fun recover(why: String) {
         val ch = current ?: return
         if (retryJob?.isActive == true) return
+        vod?.let { v ->                    // nahrávka: nový odkaz (vypršel, nebo se změnila síť) a pokračovat od stejného místa
+            if (retries++ >= 6) { player.stop(); playerError = "Nahrávku teď nejde přehrát ($why)"; return }
+            retryJob = viewModelScope.launch { delay(minOf(8000L, 500L * retries * retries)); if (vod == v) openRec(v, vodPos) }
+            return
+        }
         val urls = listOf(ch.url) + ch.alts
         val played = goodSince > 0
         goodSince = 0
@@ -542,11 +558,277 @@ class AppVM(app: Application) : AndroidViewModel(app) {
 
     private fun startUrl(url: String) {
         lastMove = System.currentTimeMillis(); lastPos = -1
-        val hls = (modeIdx == 0) != looksProgressive(url)
+        val hls = vod == null && (modeIdx == 0) != looksProgressive(url)
         val item = MediaItem.Builder().setUri(url).apply { if (hls) setMimeType(MimeTypes.APPLICATION_M3U8) }.build()
         player.setMediaItem(item)
         player.prepare()
         player.playWhenReady = true
+    }
+
+    // ---------------------------------------------------------------- společný stav, cloud a server pro nahrávání
+    private val secrets = Secrets(app)
+    val sync = Sync(java.io.File(app.filesDir, "sync"), android.os.Build.MODEL ?: "Telefon",
+        listOf(PCloud(secrets::secret, secrets::secret), OneDrive(secrets::secret, secrets::secret))) { prefs.cloud }
+    /** Položky společného stavu pro obrazovky; vymění se po každé změně. */
+    var shared by mutableStateOf<Map<String, Item>>(emptyMap()); private set
+    var syncBusy by mutableStateOf(false); private set
+    var syncMsg by mutableStateOf("")
+    var syncAt by mutableLongStateOf(0L); private set
+    /** Přihlašuje se tahle služba; prázdné = nic. */
+    var loginId by mutableStateOf(""); private set
+    /** Roste po přihlášení a odhlášení, aby se obrazovka překreslila. */
+    var cloudRev by mutableIntStateOf(0); private set
+    var recMsg by mutableStateOf("")
+    @Volatile private var loginCancel = false
+    private var applying = false
+    @Volatile private var seeded = false
+    private var syncJob: Job? = null
+    private var pushJob: Job? = null
+    private var syncLast = 0L
+
+    init {
+        sync.state.recOnly = prefs.recOnly
+        shared = sync.state.items
+        sync.state.changed = { mine ->
+            viewModelScope.launch {
+                shared = sync.state.items
+                if (mine) syncSoon(4000)
+            }
+        }
+        viewModelScope.launch {
+            while (true) {
+                delay(5000)
+                val wait = if (tab == Section.REC && !home) 45_000L else 300_000L
+                if (foreground && !syncBusy && System.currentTimeMillis() - syncLast > wait) syncNow()
+            }
+        }
+    }
+
+    private fun linked() = sync.target() != null || sync.server() != null
+
+    fun syncSoon(ms: Long) {
+        syncJob?.cancel()
+        syncJob = viewModelScope.launch { delay(ms); syncNow() }
+    }
+
+    fun syncNow() {
+        syncLast = System.currentTimeMillis()
+        if (syncBusy) { syncSoon(1500); return }
+        viewModelScope.launch {
+            syncBusy = true
+            val diff = HashSet<String>()
+            val err = withContext(Dispatchers.IO) {
+                if (!linked() || !seeded && !prefs.recOnly) return@withContext ""      // nejdřív musí být ve stavu, co už tu je
+                try {
+                    sync.exchange()?.let { diff += it }
+                    diff += sync.run()
+                    if (sync.target() != null) syncAt = System.currentTimeMillis()
+                    ""
+                } catch (e: CloudError) { e.message.orEmpty() } catch (e: Exception) { if (e is java.io.IOException) "Nejde se připojit k internetu nebo ke cloudu." else "Synchronizace se nepovedla: ${e.message}" }
+            }
+            syncBusy = false
+            syncMsg = err
+            applyShared(diff)
+        }
+    }
+
+    /** Naše nastavení jako položky společného stavu. */
+    private fun collect(): Map<String, Any?> {
+        val out = LinkedHashMap<String, Any?>()
+        fun arr(l: Collection<Any>) = org.json.JSONArray().also { a -> l.forEach { a.put(it) } }
+        out["opt:countries"] = arr(Sources.catalog.filter { it.cat == Sources.CAT_COUNTRY && (prefs.enabled[it.id] ?: it.isDefault) }.map { Sources.normCc(it.cc) }.sorted())
+        out["opt:hide_dead"] = prefs.hideDead
+        out["mob:theme"] = prefs.theme
+        if (prefs.homeRows.isNotEmpty()) out["opt:home"] = arr(prefs.homeRows.map { (k, on) -> arr(listOf(k, on)) })
+        fun known(u: String, kind: String): JSONObject = channelIndex[u]?.let { Sync.chan(it).put("url", u) } ?: sync.state.obj("$kind:$u") ?: JSONObject().put("name", u).put("url", u)
+        prefs.favs.forEachIndexed { i, u -> out["fav:$u"] = known(u, "fav").put("o", i) }
+        prefs.lists.forEach { (n, l) ->
+            val old = sync.state["list:$n"] as? org.json.JSONArray
+            val had = (0 until (old?.length() ?: 0)).mapNotNull { old!!.optJSONObject(it) }.associateBy { it.optString("url") }
+            out["list:$n"] = arr(l.map { u -> had[u] ?: known(u, "fav").also { it.remove("o") } })
+        }
+        prefs.custom.forEach { out["own:" + it.id] = JSONObject().put("name", it.name).put("url", it.url).put("cc", it.cc).put("epg", it.epg) }
+        Sources.catalog.forEach { s -> if (s.cat != Sources.CAT_COUNTRY && s.id != "freetv" && prefs.enabled[s.id] == true) out["src:" + s.id] = true }
+        return out
+    }
+
+    private fun pushSoon() {
+        pushJob?.cancel()
+        pushJob = viewModelScope.launch { delay(700); push() }
+    }
+
+    /** Změny v nastavení přenese do společného stavu; co z nastavení zmizelo, se odebere. */
+    private suspend fun push() {
+        if (prefs.recOnly || channelIndex.isEmpty()) return
+        val now = collect()
+        val first = !seeded
+        withContext(Dispatchers.IO) {
+            if (first) {
+                if (sync.state.fresh) {          // první spuštění: co už tu je, nepřebije nastavení z cloudu
+                    sync.state.putAll(now, at = 1)
+                    prefs.recent.forEachIndexed { i, u -> channelIndex[u]?.let { sync.state.putAll(mapOf("seen:$u" to Sync.chan(it)), at = (prefs.recent.size - i).toLong()) } }
+                    seeded = true
+                    return@withContext
+                }
+            }
+            val d = LinkedHashMap<String, Any?>(now)
+            // údaje kanálu se mění s každou aktualizací zdrojů; u oblíbených rozhoduje jen výběr a pořadí
+            if (favOrder() == prefs.favs) d.keys.removeAll { it.startsWith("fav:") }
+            for ((k, x) in sync.state.items) if (x.v != null && k !in now) when (Rules.kind(k)) {
+                "fav", "list", "own" -> d[k] = null
+                "src" -> if (x.v == true) d[k] = false
+            }
+            sync.state.putAll(d)
+            seeded = true
+        }
+        if (first) syncSoon(300)
+    }
+
+    private fun favOrder() = sync.state.objs("fav").entries.sortedWith(compareBy({ it.value.optInt("o") }, { it.value.optString("name") })).map { it.key }
+
+    /** Převezme změny ostatních zařízení do nastavení. */
+    private suspend fun applyShared(diff: Set<String>) {
+        if (diff.isEmpty() || prefs.recOnly) return
+        val kinds = diff.map { Rules.kind(it) }.toSet()
+        val st = sync.state
+        var p = prefs
+        fun strings(a: Any?) = (a as? org.json.JSONArray)?.let { l -> (0 until l.length()).map { l.getString(it) } } ?: emptyList()
+        if ("fav" in kinds) p = p.copy(favs = favOrder())
+        if ("list" in kinds) p = p.copy(lists = st.all("list").toSortedMap().mapValues { (_, v) ->
+            (v as? org.json.JSONArray)?.let { l -> (0 until l.length()).mapNotNull { i -> l.optJSONObject(i)?.optString("url")?.ifEmpty { null } } } ?: emptyList() })
+        if ("seen" in kinds) p = p.copy(recent = st.all("seen").keys.take(24))
+        if ("own" in kinds) p = p.copy(custom = st.objs("own").map { (id, o) ->
+            Source(id, o.optString("name"), o.optString("url"), Sources.CAT_CUSTOM, cc = o.optString("cc"), isDefault = true, custom = true, epg = o.optString("epg")) })
+        val en = HashMap(p.enabled)
+        diff.filter { it.startsWith("src:") }.forEach { en[it.substringAfter(':')] = st[it] == true }
+        if ("opt:countries" in diff) strings(st["opt:countries"]).takeIf { it.isNotEmpty() }?.let { cc ->
+            Sources.catalog.filter { it.cat == Sources.CAT_COUNTRY }.forEach { en[it.id] = Sources.normCc(it.cc) in cc } }
+        p = p.copy(enabled = en)
+        if ("opt:hide_dead" in diff) (st["opt:hide_dead"] as? Boolean)?.let { p = p.copy(hideDead = it) }
+        if ("opt:home" in diff) (st["opt:home"] as? org.json.JSONArray)?.let { p = p.copy(homeRows = Home.rowsFrom(it)) }
+        if ("mob:theme" in diff) (st["mob:theme"] as? String)?.let { p = p.copy(theme = it) }
+        if (p == prefs) return
+        fun on(x: Prefs) = (Sources.catalog + x.custom).filter { x.enabled[it.id] ?: it.isDefault }.map { it.id }.toSet()
+        val src = on(p) != on(prefs) || p.custom != prefs.custom
+        applying = true
+        update { p }
+        applying = false
+        if (src) { rebuild(); updateAll() }
+    }
+
+    fun setHomeRows(l: List<Pair<String, Boolean>>) = update { it.copy(homeRows = l) }
+    fun setCloud(id: String) { update { it.copy(cloud = id) }; sync.forget(); syncNow() }
+
+    /** Jen nahrávky: seznamy, oblíbené a vzhled zůstanou každému jeho. */
+    fun setRecOnly(on: Boolean) {
+        if (on == prefs.recOnly) return
+        update { it.copy(recOnly = on) }
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                sync.state.limit(on); sync.forget()
+                if (!on) sync.state.putAll(collect(), at = 1)
+            }
+            shared = sync.state.items
+            syncNow()
+        }
+    }
+
+    fun signIn(c: Cloud) {
+        if (loginId.isNotEmpty()) { loginCancel = true; return }
+        val app = getApplication<Application>()
+        loginId = c.id; loginCancel = false; syncMsg = ""
+        LoginService.start(app)
+        viewModelScope.launch {
+            val msg = withContext(Dispatchers.IO) {
+                try {
+                    c.login({ u ->
+                        viewModelScope.launch {
+                            runCatching { app.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(u)).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                                .onFailure { loginCancel = true }
+                        }
+                    }, { loginCancel })
+                    ""
+                } catch (e: CloudError) { e.message.orEmpty() } catch (e: Exception) { "Přihlášení se nepovedlo: ${e.message}" }
+            }
+            loginId = ""; cloudRev++
+            LoginService.stop(app)
+            if (msg.isEmpty() && c.logged()) { sync.forget(); syncNow() } else syncMsg = msg
+        }
+    }
+
+    fun signOut(c: Cloud) { c.logout(); cloudRev++ }
+
+    /** Připojení k serveru po domácí síti PINem, bez cloudu (sdílí se jen nahrávky). */
+    fun pairServer() {
+        val pc = pcInfo ?: return
+        viewModelScope.launch {
+            if (sync.target() == null && !prefs.recOnly) { update { it.copy(recOnly = true) }; withContext(Dispatchers.IO) { sync.state.limit(true) } }
+            recMsg = "Připojuji…"
+            recMsg = withContext(Dispatchers.IO) {
+                try { sync.pair(pc.host, pc.port, prefs.pcPin); if (sync.server() != null) "" else "Na počítači není zapnutý server pro nahrávání." }
+                catch (e: Exception) { e.message ?: "Nepovedlo se připojit." }
+            }
+            shared = sync.state.items
+        }
+    }
+
+    /** Pořad nahraje server; vrací zprávu pro uživatele. */
+    fun order(c: Channel, p: Prog): String = sync.order(c, p, sync.state.name).also { syncSoon(100) }
+    fun cancelJob(id: String) { sync.state.put("job:$id" to null); syncSoon(100) }
+
+    /** Kopie nahrávky v cloudu: poslat, zastavit posílání, smazat. Dělá to server. */
+    fun wantCloud(vid: String, on: Boolean) {
+        val v = sync.state.obj("vid:$vid") ?: return
+        val d = HashMap<String, Any?>()
+        d["up:$vid"] = if (on) true else null
+        if (on && v.optString("err").isNotEmpty()) d["vid:$vid"] = JSONObject(v.toString()).put("err", "")
+        sync.state.putAll(d)
+        syncSoon(100)
+    }
+
+    // ---------------------------------------------------------------- přehrávání nahrávek
+    /** Přehrávaná nahrávka ze serveru; null = živé vysílání. */
+    var vod by mutableStateOf<String?>(null); private set
+    var vodPos by mutableLongStateOf(0L); private set
+    var vodDur by mutableLongStateOf(0L); private set
+    private var posSaved = 0L
+
+    fun playRec(vid: String) {
+        savePos()
+        enableRemoteMode(false)
+        retryJob?.cancel()
+        retries = 0; goodSince = 0
+        val start = (sync.state["pos:$vid"] as? org.json.JSONArray)?.optInt(0) ?: 0
+        retryJob = viewModelScope.launch { openRec(vid, start * 1000L) }
+    }
+
+    private suspend fun openRec(vid: String, at: Long) {
+        val v = sync.state.obj("vid:$vid") ?: return
+        recMsg = "Hledám nahrávku…"
+        val r = withContext(Dispatchers.IO) { runCatching { sync.playUrl(vid) } }
+        val u = r.getOrNull()
+        if (u == null) {
+            recMsg = r.exceptionOrNull()?.message ?: "Nahrávku nejde přehrát."
+            if (vod == vid) playerError = recMsg
+            return
+        }
+        recMsg = ""
+        playerError = null
+        posSaved = System.currentTimeMillis()
+        vod = vid; vodPos = at; vodDur = v.optInt("dur") * 1000L
+        current = Channel(v.optString("name"), u.first, if (u.second) "Nahrávka z cloudu" else "Nahrávka ze serveru")
+        startUrl(u.first)
+        if (at > 0) player.seekTo(at)
+    }
+
+    /** Místo, kde se skončilo, je společné: dokoukat jde i na jiném zařízení. */
+    fun savePos(done: Boolean = false) {
+        val v = vod ?: return
+        posSaved = System.currentTimeMillis()
+        if (vodPos < 5000 && !done) return
+        val s = vodPos / 1000
+        val d = vodDur / 1000
+        sync.state.put("pos:$v" to org.json.JSONArray().put(if (done || d > 0 && s > d * .96) 0 else s).put(d))
     }
 
     // ---------------------------------------------------------------- ovládání PC
@@ -652,6 +934,7 @@ class AppVM(app: Application) : AndroidViewModel(app) {
     }
 
     fun play(c: Channel) {
+        savePos()
         if (remoteMode && pcInfo != null) { pcPlay(c); return }
         retryJob?.cancel()
         retries = 0; goodSince = 0
@@ -659,7 +942,10 @@ class AppVM(app: Application) : AndroidViewModel(app) {
         urlIdx = 0
         modeIdx = 0
         playerError = null
+        vod = null
         startUrl(c.url)
+        if (!prefs.recOnly) sync.state.put("seen:" + c.url to Sync.chan(c))
+        if (prefs.recent.firstOrNull() != c.url) update { it.copy(recent = (listOf(c.url) + it.recent.filter { u -> u != c.url }).take(24)) }
     }
 
     fun togglePlay() {
@@ -674,7 +960,15 @@ class AppVM(app: Application) : AndroidViewModel(app) {
         player.volume = if (muted) 0f else 1f
     }
 
+    fun seekBy(ms: Long) = seekTo(player.currentPosition + ms)
+    fun seekTo(ms: Long) {
+        val p = ms.coerceIn(0, player.duration.coerceAtLeast(0))
+        vodPos = p; lastMove = System.currentTimeMillis()
+        player.seekTo(p)
+    }
+
     fun step(delta: Int) {
+        if (vod != null) { seekBy(delta * 30_000L); return }
         val list = visible
         if (list.isEmpty()) return
         val i = list.indexOfFirst { it.url == current?.url }
@@ -695,6 +989,7 @@ class AppVM(app: Application) : AndroidViewModel(app) {
     }
 
     override fun onCleared() {
+        savePos()
         player.release()
     }
 }

@@ -65,6 +65,12 @@ fun tileBrush(name: String): Brush {
     return Brush.linearGradient(listOf(Color.hsv(h.toFloat(), .58f, .72f), Color.hsv(((h + 45) % 360).toFloat(), .74f, .42f)))
 }
 
+/** Jemný nádech barvy kanálu přes velkou kartu na Domů. */
+fun tileGlow(name: String): Brush {
+    val h = name.foldIndexed(0) { i, a, c -> a + c.code * (i + 7) } % 360
+    return Brush.linearGradient(listOf(Color.hsv(h.toFloat(), .58f, .72f).copy(alpha = if (pal.dark) .40f else .22f), Color.Transparent))
+}
+
 fun initials(name: String): String {
     val w = name.split(' ', '-').filter { it.firstOrNull()?.isLetterOrDigit() == true }
     val a = w.firstOrNull() ?: return "?"

@@ -59,6 +59,7 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         vm.foreground = true
+        vm.syncSoon(800)          // po návratu do aplikace hned zjistit, co je nového na serveru
     }
 
     override fun onStop() {
@@ -66,6 +67,7 @@ class MainActivity : ComponentActivity() {
         vm.foreground = false
         // Do PiP se aktivita jen pozastaví (onStop nepřijde). Když onStop přijde, aplikace zmizela
         // (Domů, zámek, zavření PiP křížkem) → přehrávání se zastaví, nehraje se dál na pozadí.
+        vm.savePos()
         vm.player.pause()
     }
 }

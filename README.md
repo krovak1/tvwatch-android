@@ -54,3 +54,9 @@ Stejný designový jazyk jako Stahovač, Strážce, Čistič a TV Watch pro PC: 
 - Vzhled jako AudioForge a NewsForge: společná horní lišta, kanály a program jako karty s průběhem pořadu, barevné dlaždice
   místo chybějících log, Nastavení jako samostatná obrazovka a nová ikona.
 - Motivy Tmavý, Světlý, Mušle, Retro, Jantar, Neon nebo podle telefonu.
+
+## Novinky v 6.0
+- **Domů** s řadami Právě běží, Oblíbené, Večer v televizi, Filmy, Sport, Začíná za chvíli, Naposledy sledované a Nahrávky ze serveru.
+- **Nahrávky:** v programu klepni na pořad a „Nahrát na serveru“. Nahraje ho počítač s TV Watch označený jako server.
+  Doma se přehrává přímo ze serveru, jinde z cloudu, kam nahrávku pošleš klepnutím.
+- **Synchronizace** s PC verzí přes pCloud nebo OneDrive (Nastavení → Cloud a server).
