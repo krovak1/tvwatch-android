@@ -1,6 +1,7 @@
 package cz.marek.tvwatch
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -22,14 +23,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import coil.compose.AsyncImage
 import java.text.DateFormat
 import java.text.SimpleDateFormat
 import java.util.Calendar
@@ -86,19 +85,17 @@ private fun NowNextList(vm: AppVM, onOpen: (Channel) -> Unit, onClose: () -> Uni
                     if (!vm.epgBusy) Button(onClick = { vm.reloadEpg() }, modifier = Modifier.padding(top = 12.dp)) { Text("Znovu načíst EPG") }
                 }
             }
-        } else LazyColumn(Modifier.fillMaxSize()) {
+        } else LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(14.dp, 6.dp, 14.dp, 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             items(rows, key = { it.url }) { c ->
                 val list = vm.epgFor(c) ?: emptyList()
                 val cur = list.firstOrNull { it.start <= now && now < it.stop }
                 val nxt = list.firstOrNull { it.start >= now }
                 Row(
-                    Modifier.fillMaxWidth().clickable { onOpen(c) }.padding(horizontal = 12.dp, vertical = 8.dp),
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(MaterialTheme.colorScheme.surface)
+                        .border(1.dp, Border, RoundedCornerShape(14.dp)).clickable { onOpen(c) }.padding(10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Box(Modifier.size(44.dp).clip(RoundedCornerShape(8.dp)).background(Surface2), Alignment.Center) {
-                        if (c.logo.isNotEmpty()) AsyncImage(c.logo, null, Modifier.fillMaxSize().padding(4.dp), contentScale = ContentScale.Fit)
-                        else Text(c.name.take(2).uppercase(), fontWeight = FontWeight.Bold, color = Dim)
-                    }
+                    ChannelLogo(c, 46.dp)
                     Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
                         Text(c.name, fontSize = 12.sp, color = Dim, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -112,7 +109,6 @@ private fun NowNextList(vm: AppVM, onOpen: (Channel) -> Unit, onClose: () -> Uni
                     }
                     IconButton(onClick = { vm.play(c); onClose() }) { Icon(Icons.Default.PlayArrow, "Přehrát", tint = Accent) }
                 }
-                HorizontalDivider(color = Surface2)
             }
         }
     }

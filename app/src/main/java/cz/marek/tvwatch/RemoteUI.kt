@@ -29,13 +29,13 @@ fun PcRemoteSheet(vm: AppVM, onClose: () -> Unit) {
         while (pc != null) { vm.pcRefresh(); delay(2000) }
     }
 
-    ModalBottomSheet(onDismissRequest = onClose) {
+    ModalBottomSheet(onDismissRequest = onClose, containerColor = MaterialTheme.colorScheme.surface) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 32.dp)) {
             Text("Ovládání PC", fontSize = 20.sp, fontWeight = FontWeight.Bold)
             if (vm.pcMsg.isNotEmpty()) Text(vm.pcMsg, fontSize = 12.sp, color = Dim, modifier = Modifier.padding(vertical = 4.dp))
 
             if (pc == null) {
-                Text("Na PC otevři TV Watch 3.3 → Nastavení → Vzdálené ovládání a opiš PIN.", fontSize = 12.sp, color = Dim,
+                Text("Na PC otevři TV Watch → Nastavení → Vzdálené ovládání a opiš PIN.", fontSize = 12.sp, color = Dim,
                     modifier = Modifier.padding(vertical = 6.dp))
                 OutlinedTextField(pin, { pin = it }, label = { Text("PIN z PC") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 Row(Modifier.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -46,6 +46,7 @@ fun PcRemoteSheet(vm: AppVM, onClose: () -> Unit) {
                 }
                 vm.pcFound.forEach { p ->
                     ListItem(
+                    colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surface),
                         headlineContent = { Text(p.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                         supportingContent = { Text(p.host, fontSize = 11.sp) },
                         leadingContent = { Icon(Icons.Default.Computer, null) },
@@ -59,6 +60,7 @@ fun PcRemoteSheet(vm: AppVM, onClose: () -> Unit) {
             } else {
                 val st = vm.pcState
                 ListItem(
+                    colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surface),
                     headlineContent = { Text(pc.name, fontWeight = FontWeight.Medium) },
                     supportingContent = { Text(st?.title?.ifEmpty { "nic nehraje" } ?: "připojuji…", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     leadingContent = { Icon(Icons.Default.Computer, null) },
@@ -109,6 +111,7 @@ fun PcRemoteSheet(vm: AppVM, onClose: () -> Unit) {
             if (vm.tvMsg.isNotEmpty()) Text(vm.tvMsg, fontSize = 12.sp, color = Dim, modifier = Modifier.padding(vertical = 4.dp))
             vm.tvFound.forEach { d ->
                 ListItem(
+                    colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surface),
                     headlineContent = { Text(d.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     leadingContent = { Icon(Icons.Default.Tv, null) },
                     trailingContent = { Button(onClick = { vm.tvPlay(d) }) { Text("Přehrát") } },

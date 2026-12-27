@@ -49,3 +49,8 @@ Stejný designový jazyk jako Stahovač, Strážce, Čistič a TV Watch pro PC: 
   kontrola kanálů se při sledování omezí a na pozadí zastaví. Zaseknutý stream se sám obnoví nebo přejde na záložní adresu.
 - **Program česky:** přednost má český program, potom slovenský. Přesné párování názvů, stanice se nemíchají.
 - Po pádu jde v Nastavení zkopírovat záznam chyby.
+
+## Novinky v 5.0
+- Vzhled jako AudioForge a NewsForge: společná horní lišta, kanály a program jako karty s průběhem pořadu, barevné dlaždice
+  místo chybějících log, Nastavení jako samostatná obrazovka a nová ikona.
+- Motivy Tmavý, Světlý, Mušle, Retro, Jantar, Neon nebo podle telefonu.
