@@ -12,15 +12,26 @@ android {
         applicationId = "cz.marek.tvwatch"
         minSdk = 26
         targetSdk = 35
-        versionCode = 14
-        versionName = "6.0"
+        versionCode = 15
+        versionName = "6.0.1"
     }
 
+    // Trvalý klíč: GitHub ho má v tajné proměnné TVWATCH_KLIC, do repozitáře nepatří. Jen se stejným klíčem jde nová verze nainstalovat přes starou.
+    val ks = System.getenv("KEYSTORE_FILE").orEmpty()
+    signingConfigs {
+        if (ks.isNotEmpty()) create("vlastni") {
+            storeFile = file(ks)
+            storeType = "PKCS12"
+            storePassword = System.getenv("KEYSTORE_PASSWORD")
+            keyAlias = "tvwatch"
+            keyPassword = System.getenv("KEYSTORE_PASSWORD")
+        }
+    }
     buildTypes {
         release {
             isMinifyEnabled = false
-            // Pro rychlé testování je release podepsaný ladicím klíčem; pro vlastní distribuci nahraďte vlastním.
-            signingConfig = signingConfigs.getByName("debug")
+            // místní sestavení bez klíče se podepíše ladicím
+            signingConfig = signingConfigs.getByName(if (ks.isNotEmpty()) "vlastni" else "debug")
         }
     }
     compileOptions {

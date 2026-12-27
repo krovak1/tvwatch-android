@@ -22,12 +22,28 @@ jobs:
           SDKM=$(ls -d "$ANDROID_HOME"/cmdline-tools/*/bin/sdkmanager | head -1)
           yes | "$SDKM" --licenses > /dev/null || true
           "$SDKM" "platforms;android-35" "build-tools;35.0.0"
+      - name: Podpisový klíč
+        env:
+          KLIC: ${{ secrets.TVWATCH_KLIC }}
+        run: |
+          if [ -z "$KLIC" ]; then
+            echo "::error title=Chybí podpisový klíč::Spusťte KLIC-ANDROID.sh z balíčku. Bez klíče by APK nešlo nainstalovat přes starou verzi."
+            exit 1
+          fi
+          HESLO="${KLIC%%:*}"
+          echo "::add-mask::$HESLO"
+          printf '%s' "${KLIC#*:}" | base64 -d > "$RUNNER_TEMP/tvwatch.p12"
+          keytool -list -keystore "$RUNNER_TEMP/tvwatch.p12" -storetype PKCS12 -storepass "$HESLO" -alias tvwatch
+          echo "KEYSTORE_FILE=$RUNNER_TEMP/tvwatch.p12" >> "$GITHUB_ENV"
+          echo "KEYSTORE_PASSWORD=$HESLO" >> "$GITHUB_ENV"
       - name: Sestavit APK
         run: |
           chmod +x gradlew
           ./gradlew --no-daemon assembleRelease
           mkdir -p out
           cp app/build/outputs/apk/release/*.apk out/TVWatch-android.apk
+          C=$("$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)/apksigner" verify --print-certs out/TVWatch-android.apk); echo "$C"
+          if echo "$C" | grep -q "Android Debug"; then echo "::error::APK není podepsané trvalým klíčem"; exit 1; fi
       - uses: actions/upload-artifact@v4
         with:
           name: apk

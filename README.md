@@ -60,3 +60,7 @@ Stejný designový jazyk jako Stahovač, Strážce, Čistič a TV Watch pro PC: 
 - **Nahrávky:** v programu klepni na pořad a „Nahrát na serveru“. Nahraje ho počítač s TV Watch označený jako server.
   Doma se přehrává přímo ze serveru, jinde z cloudu, kam nahrávku pošleš klepnutím.
 - **Synchronizace** s PC verzí přes pCloud nebo OneDrive (Nastavení → Cloud a server).
+
+## Podpisový klíč
+Android nainstaluje novou verzi přes starou, jen když mají stejný podpis. Trvalý klíč vytvoří `KLIC-ANDROID.sh` z balíčku,
+uloží ho do `~/.config/tvwatch-klic` a na GitHub jako tajnou proměnnou `TVWATCH_KLIC`. Složku si zálohujte, do repozitáře nepatří.
