@@ -43,3 +43,9 @@ Desktop verze (Linux/Windows): repozitář `tvwatch-desktop`. Licence: MIT.
 ## Vzhled (4.0)
 Stejný designový jazyk jako Stahovač, Strážce, Čistič a TV Watch pro PC: motivy **Tmavý, Světlý, Mušle**
 (tlačítko palety v horní liště seznamu, nebo Nastavení → Vzhled), zaoblené karty kanálů, tyrkysový akcent.
+
+## Novinky v 4.1
+- **Pády a záseky:** aplikace už nestahuje EPG celého světa z hlavičky Free-TV, nezůstávají v paměti staré přehrávače,
+  kontrola kanálů se při sledování omezí a na pozadí zastaví. Zaseknutý stream se sám obnoví nebo přejde na záložní adresu.
+- **Program česky:** přednost má český program, potom slovenský. Přesné párování názvů, stanice se nemíchají.
+- Po pádu jde v Nastavení zkopírovat záznam chyby.

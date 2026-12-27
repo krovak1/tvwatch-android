@@ -359,7 +359,8 @@ private fun PlayerPane(vm: AppVM, full: Boolean, onToggleFull: () -> Unit, modif
                     keepScreenOn = true
                 }
             },
-            update = { it.player = vm.player },
+            update = { if (it.player !== vm.player) it.player = vm.player },
+            onRelease = { it.player = null },        // jinak by každé přepnutí na celou obrazovku nechalo v paměti starý přehrávač
             modifier = Modifier.fillMaxSize(),
         )
         if (c == null) {
@@ -519,6 +520,19 @@ private fun SourcesDialog(vm: AppVM, onClose: () -> Unit) {
             }
             Text(vm.epgInfo, fontSize = 11.sp, color = Dim, modifier = Modifier.padding(vertical = 4.dp))
             OutlinedButton(onClick = { vm.reloadEpg() }, enabled = !vm.epgBusy) { Icon(Icons.Default.Refresh, null); Spacer(Modifier.width(6.dp)); Text("Znovu načíst EPG") }
+            val ctx = LocalContext.current
+            var crash by remember { mutableStateOf(CrashLog.read(ctx)) }
+            if (crash.isNotEmpty()) {
+                Sect("Aplikace naposledy spadla")
+                Text(crash, fontSize = 10.sp, color = Dim, maxLines = 6, overflow = TextOverflow.Ellipsis)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = {
+                        (ctx.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager)
+                            ?.setPrimaryClip(android.content.ClipData.newPlainText("TV Watch", crash))
+                    }) { Text("Kopírovat chybu") }
+                    TextButton(onClick = { CrashLog.clear(ctx); crash = "" }) { Text("Smazat") }
+                }
+            }
             val all = vm.allSources
             Sources.CATEGORY_ORDER.forEach { cat ->
                 val items = all.filter { it.cat == cat }

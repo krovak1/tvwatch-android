@@ -9,6 +9,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
@@ -36,6 +37,7 @@ private data class SrcData(val chans: List<Channel>, val epg: List<String>, val 
 
 class AppVM(app: Application) : AndroidViewModel(app) {
     private val store = Store(app)
+    init { CrashLog.install(app) }
 
     // ---------------------------------------------------------------- nastavení
     var prefs by mutableStateOf(store.load()); private set
@@ -123,15 +125,15 @@ class AppVM(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun epgKey(c: Channel): String = Epg.normId(c.tvgId).ifEmpty { "n:" + M3u.norm(c.name) }
-    fun epgFor(c: Channel): List<Prog>? = epg[epgKey(c)]
+    fun epgFor(c: Channel): List<Prog>? = epg[EpgMatch.chanKey(c)]
     fun nowProg(c: Channel): Prog? = epgFor(c)?.firstOrNull { it.start <= nowMs && nowMs < it.stop }
     fun nextProg(c: Channel): Prog? = epgFor(c)?.firstOrNull { it.start >= nowMs }
 
     // ---------------------------------------------------------------- úpravy nastavení
     fun setEnabled(id: String, on: Boolean) {
         update { it.copy(enabled = it.enabled + (id to on)) }
-        viewModelScope.launch { rebuild() }
+        if (on && srcData[id] == null) updateAll(only = setOf(id))
+        else viewModelScope.launch { rebuild(); if (on) reloadEpg() }
     }
 
     fun addCustom(name: String, url: String, cc: String, epgUrl: String) {
@@ -212,6 +214,12 @@ class AppVM(app: Application) : AndroidViewModel(app) {
 
     // ---------------------------------------------------------------- načítání zdrojů
     private var updateJob: Job? = null
+    private val extraJobs = ArrayList<Job>()      // jednotlivě přidané země a zdroje
+    private var healthJob: Job? = null
+    private var epgJob: Job? = null
+    private var epgAgain = false
+    /** Aplikace je vidět; na pozadí se kontrola kanálů pozastaví. */
+    @Volatile var foreground = true
 
     init {
         health.putAll(store.loadHealth())
@@ -230,14 +238,14 @@ class AppVM(app: Application) : AndroidViewModel(app) {
                 }
             }
             rebuild()
-            if (prefs.updateOnStart || channels.isEmpty()) updateAll() else loadEpg()
+            if (prefs.updateOnStart || channels.isEmpty()) updateAll() else reloadEpg()
         }
         viewModelScope.launch {
             while (true) {
                 delay(30_000)
                 nowMs = System.currentTimeMillis()
                 // program starší než 3 hodiny (nebo prázdný) se sám obnoví
-                if (!epgBusy && !busy && channels.isNotEmpty() && (epg.isEmpty() || nowMs - epgTs > 3 * 3600_000L) && nowMs - epgTs > 10 * 60_000L) loadEpg()
+                if (foreground && !epgBusy && !busy && channels.isNotEmpty() && (epg.isEmpty() || nowMs - epgTs > 3 * 3600_000L) && nowMs - epgTs > 10 * 60_000L) reloadEpg()
             }
         }
     }
@@ -277,81 +285,100 @@ class AppVM(app: Application) : AndroidViewModel(app) {
     }
 
     fun updateAll(only: Set<String>? = null) {
-        if (only == null) updateJob?.cancel()
-        updateJob = viewModelScope.launch {
-            busy = true
-            val list = enabledSources().filter { only == null || it.id in only }
-            if (list.isEmpty()) {
-                status = "Není zapnutý žádný zdroj kanálů."
-                busy = false
-                return@launch
-            }
-            status = "Aktualizuji zdroje…"
-            val done = AtomicInteger(0)
-            progress = 0 to list.size
-            val sem = Semaphore(4)
-            coroutineScope {
-                list.map { s ->
-                    async(Dispatchers.IO) {
-                        sem.withPermit {
-                            try {
-                                val text = Net.text(Sources.rawUrl(s.url))
-                                val (ch, ep) = M3u.parse(text)
-                                if (ch.isEmpty()) throw IllegalStateException("v seznamu nejsou žádné kanály")
-                                store.srcFile(s.id).writeText(text)
-                                val extra = s.epg.split(',').map { it.trim() }.filter { it.isNotEmpty() }
-                                srcData[s.id] = SrcData(ch, ep + extra, System.currentTimeMillis(), "")
-                            } catch (e: Exception) {
-                                val old = srcData[s.id]
-                                srcData[s.id] = SrcData(old?.chans ?: emptyList(), old?.epg ?: emptyList(), old?.ts ?: 0L, e.message ?: "chyba")
-                            }
+        if (only == null) {
+            updateJob?.cancel()
+            extraJobs.forEach { it.cancel() }; extraJobs.clear()
+        }
+        val job = viewModelScope.launch {
+            try {
+                busy = true
+                val list = enabledSources().filter { only == null || it.id in only }
+                if (list.isEmpty()) { status = "Není zapnutý žádný zdroj kanálů."; return@launch }
+                status = "Aktualizuji zdroje…"
+                val done = AtomicInteger(0)
+                progress = 0 to list.size
+                val sem = Semaphore(4)
+                coroutineScope {
+                    list.map { s ->
+                        async(Dispatchers.IO) {
+                            sem.withPermit { loadSource(s) }
+                            val n = done.incrementAndGet()
+                            withContext(Dispatchers.Main) { progress = n to list.size }
                         }
-                        progress = done.incrementAndGet() to list.size
-                    }
-                }.awaitAll()
+                    }.awaitAll()
+                }
+                rebuild()
+                val bad = list.filter { (srcData[it.id]?.err ?: "").isNotEmpty() }.map { it.name }
+                status = "Načteno ${channels.size} kanálů ze ${list.size} zdrojů" +
+                    if (bad.isNotEmpty()) " • nenačteno: " + bad.take(3).joinToString(", ") else ""
+                reloadEpg()
+                startHealth()
+            } finally {
+                // i po zrušení musí stav skončit, jinak by se už nic neobnovilo
+                val me = coroutineContext[Job]
+                if ((updateJob === me || updateJob?.isActive != true) && extraJobs.none { it !== me && it.isActive }) { busy = false; if (healthJob?.isActive != true) progress = null }
             }
-            rebuild()
-            val bad = list.filter { (srcData[it.id]?.err ?: "").isNotEmpty() }.map { it.name }
-            status = "Načteno ${channels.size} kanálů ze ${list.size} zdrojů" +
-                if (bad.isNotEmpty()) " • nenačteno: " + bad.take(3).joinToString(", ") else ""
-            progress = null
-            val epgJob = launch { loadEpg() }
-            checkHealth()
-            epgJob.join()
-            busy = false
+        }
+        if (only == null) updateJob = job else { extraJobs.removeAll { !it.isActive }; extraJobs += job }
+    }
+
+    private fun loadSource(s: Source) {
+        try {
+            val text = Net.text(Sources.rawUrl(s.url))
+            val (ch, ep) = M3u.parse(text)
+            if (ch.isEmpty()) throw IllegalStateException("v seznamu nejsou žádné kanály")
+            store.srcFile(s.id).writeText(text)
+            val extra = s.epg.split(',').map { it.trim() }.filter { it.isNotEmpty() }
+            srcData[s.id] = SrcData(ch, ep + extra, System.currentTimeMillis(), "")
+        } catch (e: Exception) {
+            val old = srcData[s.id]
+            srcData[s.id] = SrcData(old?.chans ?: emptyList(), old?.epg ?: emptyList(), old?.ts ?: 0L, e.message ?: "chyba")
         }
     }
 
     // ---------------------------------------------------------------- kontrola funkčnosti
+    private fun startHealth() {
+        healthJob?.cancel()
+        healthJob = viewModelScope.launch { checkHealth() }
+    }
+
+    /** Oblíbené první, pak Česko a Slovensko, pak zbytek. Při přehrávání běží jen 2 kontroly, na pozadí žádná. */
     private suspend fun checkHealth() {
         val favs = prefs.favs.toSet()
-        val urls = channels.map { it.url }.let { all -> all.filter { it in favs } + all.filter { it !in favs } }
+        val urls = channels.sortedBy { c ->
+            when { c.url in favs -> 0; Sources.normCc(c.country) in setOf("CZ", "SK") -> 1; else -> 2 }
+        }.map { it.url }
         if (urls.isEmpty()) return
         status = "Kontrola funkčnosti kanálů…"
+        val next = AtomicInteger(0)
         val done = AtomicInteger(0)
         val batch = ConcurrentHashMap<String, Boolean>()
+        fun flush() {
+            val snap = HashMap(batch)
+            for ((k, v) in snap) batch.remove(k, v)
+            if (snap.isNotEmpty()) health.putAll(snap)
+            progress = done.get() to urls.size
+        }
         progress = 0 to urls.size
-        val sem = Semaphore(24)
         coroutineScope {
-            urls.map { u ->
-                async(Dispatchers.IO) {
-                    sem.withPermit {
-                        val r = Health.check(u)
-                        if (r != null) batch[u] = r
-                    }
-                    val n = done.incrementAndGet()
-                    if (n % 50 == 0 || n == urls.size) {
-                        val snap = HashMap(batch)
-                        batch.keys.removeAll(snap.keys)
-                        withContext(Dispatchers.Main) {
-                            health.putAll(snap)
-                            progress = n to urls.size
-                        }
+            val workers = List(12) { w ->
+                launch(Dispatchers.IO) {
+                    while (true) {
+                        while (!foreground || (w >= 2 && playing)) delay(1000)
+                        val i = next.getAndIncrement()
+                        if (i >= urls.size) break
+                        val r = Health.check(urls[i])
+                        if (r != null) batch[urls[i]] = r
+                        done.incrementAndGet()
                     }
                 }
-            }.awaitAll()
+            }
+            // seznam se překresluje nejvýš jednou za 2 s, ne po každé dávce
+            while (workers.any { it.isActive }) { delay(2000); flush() }
         }
-        withContext(Dispatchers.IO) { store.saveHealth(health.toMap()) }
+        flush()
+        val all = health.toMap()
+        withContext(Dispatchers.IO) { store.saveHealth(all) }
         rebuild()
         val ok = urls.count { health[it] == true }
         val dead = urls.count { health[it] == false }
@@ -360,93 +387,81 @@ class AppVM(app: Application) : AndroidViewModel(app) {
     }
 
     // ---------------------------------------------------------------- EPG
-    private fun wantedCountries(): Set<String> {
-        val cc = prefs.epgCountries.split(',').map { it.trim().lowercase() }.filter { it.isNotEmpty() }.toMutableSet()
-        enabledSources().forEach { if (it.cc.isNotEmpty()) cc += it.cc.lowercase() }
-        prefs.favs.mapNotNull { channelIndex[it] }.forEach { if (it.country.isNotEmpty()) cc += it.country.lowercase() }
-        return cc
+    /** Česko a Slovensko vždy první; další země jen ty, které má uživatel zapnuté nebo v oblíbených. */
+    private fun wantedCountries(): List<String> {
+        val cc = LinkedHashSet(listOf("CZ", "SK"))
+        prefs.epgCountries.split(',').forEach { cc += Sources.normCc(it) }
+        enabledSources().forEach { cc += Sources.normCc(it.cc) }
+        prefs.favs.mapNotNull { channelIndex[it] }.forEach { cc += Sources.normCc(it.country) }
+        return cc.filter { it.length == 2 }
     }
 
+    /** Spustí načtení programu. Když už běží, po dokončení se zopakuje (mezitím přibyly kanály). */
     fun reloadEpg() {
-        if (epgBusy) return
-        viewModelScope.launch { loadEpg() }
+        if (epgJob?.isActive == true) { epgAgain = true; return }
+        epgJob = viewModelScope.launch {
+            try {
+                epgBusy = true
+                do { epgAgain = false; loadEpg() } while (epgAgain)
+            } finally {
+                epgBusy = false
+            }
+        }
     }
 
     private suspend fun loadEpg() {
-        if (channels.isEmpty()) { epgInfo = "EPG: nejsou žádné kanály"; return }
-        epgBusy = true
+        val chans = channels
+        if (chans.isEmpty()) { epgInfo = "EPG: nejsou žádné kanály"; return }
         epgInfo = "EPG: stahuji…"
-        val idKeys = HashMap<String, String>()
-        val nameKeys = HashMap<String, MutableList<String>>()
-        for (c in channels) {
-            val key = epgKey(c)
-            if (c.tvgId.isNotEmpty()) idKeys[Epg.normId(c.tvgId)] = key
-            val nk = M3u.norm(c.name)
-            if (nk.isNotEmpty()) nameKeys.getOrPut(nk) { ArrayList() }.add(key)
-            val ik = M3u.norm(c.tvgId.substringBefore('.'))
-            if (ik.length >= 3 && ik != nk) nameKeys.getOrPut(ik) { ArrayList() }.add(key)
-        }
         val now = System.currentTimeMillis()
         val from = now - 6 * 3600_000L
         val to = now + 96 * 3600_000L
+
+        // (země, adresy); u Česka a Slovenska se zkusí i další zdroj, dokud některý kanál nemá program
+        val groups = ArrayList<Pair<String, List<String>>>()
         val want = wantedCountries()
+        for (cc in want) {
+            val c2 = if (cc == "UK") "GB" else cc
+            groups += cc to listOf(
+                "https://epgshare01.online/epgshare01/epg_ripper_${cc}1.xml.gz",
+                "https://epg.pw/xmltv/epg_$c2.xml.gz",
+            )
+        }
+        // hlavičky playlistů: soubory epgshare už máme podle zemí. Free-TV jich uvádí 101 včetně ALL_SOURCES
+        // (celý svět, stovky MB) – ty telefon zahltily a míchaly do programu cizí jazyky.
+        val extra = (headerEpg + enabledSources().flatMap { it.epg.split(',') }).map { it.trim() }
+            .filter { it.startsWith("http") && !it.contains("epgshare01") && !it.contains("epg_ripper_") }.distinct().take(8)
+        for (u in extra) groups += "" to listOf(u)
 
-        // skupina = záložní URL jedné země (zkouší se postupně, první úspěšná vyhrává)
-        val allGroups = ArrayList<List<String>>()
-        val seen = HashSet<String>()
-        for (cc in want.sorted()) {
-            val g = if (cc == "gb") "uk" else cc
-            val u1 = "https://epgshare01.online/epgshare01/epg_ripper_${g.uppercase()}1.xml.gz"
-            val u2 = "https://epg.pw/xmltv/epg_${cc.uppercase()}.xml.gz"
-            val grp = listOf(u1, u2).filter { seen.add(it) }
-            if (grp.isNotEmpty()) allGroups += grp
-        }
-        val ripper = Regex("epg_ripper_([A-Za-z]{2})\\d?\\.xml", RegexOption.IGNORE_CASE)
-        for (u in headerEpg) {
-            val m = ripper.find(u)
-            if (m != null && m.groupValues[1].lowercase() !in want) continue
-            if (!seen.add(u)) continue
-            allGroups += listOf(u)
-        }
-        // vlastní EPG zdroje
-        for (s in enabledSources()) for (u in s.epg.split(',').map { it.trim() }.filter { it.startsWith("http") }) {
-            if (seen.add(u)) allGroups += listOf(u)
-        }
-
-        val merged = HashMap<String, MutableList<Prog>>()
         val log = ArrayList<String>()
-        var ok = 0
-        withContext(Dispatchers.IO) {
-            for (g in allGroups) {
-                for (url in g) {
-                    val short = url.substringAfterLast('/')
+        val col = withContext(Dispatchers.Default) { EpgMatch.Collector(chans) }
+        for ((cc, urls) in groups) {
+            for (url in urls) {
+                val short = url.substringAfterLast('/')
+                val n = withContext(Dispatchers.IO) {
+                    val job = coroutineContext[Job]
                     try {
-                        val r = Epg.fetch(url, idKeys, nameKeys, from, to)
-                        for ((k, v) in r) {
-                            val cur = merged.getOrPut(k) { ArrayList() }
-                            val have = cur.map { it.start }.toSet()
-                            cur.addAll(v.filter { it.start !in have })
-                        }
-                        log += "$short: ${r.size} kanálů"
-                        if (r.isNotEmpty()) { ok++; break }
+                        Epg.fetch(url, cc, col, from, to) { job?.isActive != false }.also { log += "$short: $it kanálů" }
                     } catch (e: Exception) {
                         log += "$short: ${e.message ?: e.javaClass.simpleName}"
+                        0
                     }
                 }
-                withContext(Dispatchers.Main) {
-                    epg = merged.mapValues { (_, l) -> l.sortedBy { it.start } }
-                }
+                if (n > 0) epg = HashMap(col.best)
+                if (if (cc == "CZ" || cc == "SK") !col.missing(cc) else n > 0) break
             }
         }
-        merged.values.forEach { l -> l.sortBy { it.start } }
-        epg = merged
+        // při výpadku všech zdrojů zůstane dosavadní program
+        if (col.best.isNotEmpty()) epg = HashMap(col.best)
         epgTs = System.currentTimeMillis()
-        epgInfo = "EPG: ${merged.size} kanálů s programem • " + log.joinToString(" | ")
-        epgBusy = false
+        epgInfo = "EPG: ${col.best.size} kanálů s programem • " + log.joinToString(" | ")
     }
 
     // ---------------------------------------------------------------- přehrávač
-    val player: ExoPlayer = ExoPlayer.Builder(app).build().apply { playWhenReady = true }
+    val player: ExoPlayer = ExoPlayer.Builder(app)
+        .setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(), true)
+        .setHandleAudioBecomingNoisy(true)
+        .build().apply { playWhenReady = true }
     var current by mutableStateOf<Channel?>(null); private set
     var playing by mutableStateOf(false); private set
     var buffering by mutableStateOf(false); private set
@@ -455,6 +470,11 @@ class AppVM(app: Application) : AndroidViewModel(app) {
     var playerError by mutableStateOf<String?>(null); private set
     var tracks by mutableStateOf(Tracks.EMPTY); private set
     private var urlIdx = 0
+    private var retries = 0           // pokusy o obnovení od posledního úspěšného přehrávání
+    private var goodSince = 0L        // od kdy obraz plynule běží
+    private var lastMove = 0L
+    private var lastPos = -1L
+    private var retryJob: Job? = null
     private var modeIdx = 0   // 0 = první odhad typu streamu, 1 = druhá možnost
 
     init {
@@ -463,24 +483,55 @@ class AppVM(app: Application) : AndroidViewModel(app) {
             override fun onPlaybackStateChanged(state: Int) { buffering = state == Player.STATE_BUFFERING }
             override fun onTracksChanged(t: Tracks) { tracks = t }
             override fun onPlayerError(error: PlaybackException) {
-                if (error.cause is BehindLiveWindowException) {
+                if (current == null) return
+                if (error.cause is BehindLiveWindowException && retries < 5) {
+                    retries++
                     player.seekToDefaultPosition(); player.prepare(); return
                 }
-                val ch = current ?: return
-                val urls = listOf(ch.url) + ch.alts
-                if (modeIdx == 0) {
-                    // stejná adresa, druhý způsob rozpoznání (HLS <-> automaticky)
-                    modeIdx = 1
-                    startUrl(urls[urlIdx])
-                } else if (urlIdx + 1 < urls.size) {
-                    urlIdx++
-                    modeIdx = 0
-                    startUrl(urls[urlIdx])
-                } else {
-                    playerError = "Kanál nejde přehrát (${error.errorCodeName})"
-                }
+                recover(error.errorCodeName)
             }
         })
+        viewModelScope.launch { while (true) { delay(1000); watchStream() } }
+    }
+
+    /** Hlídač: kanál má hrát, ale načítá se příliš dlouho nebo obraz stojí → spojení se obnoví. */
+    private fun watchStream() {
+        val now = System.currentTimeMillis()
+        val waiting = retryJob?.isActive == true
+        if (current == null || !player.playWhenReady || waiting || player.playbackState == Player.STATE_IDLE ||
+            player.playbackSuppressionReason != Player.PLAYBACK_SUPPRESSION_REASON_NONE) { lastMove = now; return }
+        if (player.playbackState == Player.STATE_ENDED) {
+            if (player.isCurrentMediaItemSeekable && !player.isCurrentMediaItemLive && player.duration > 0) return   // běžné video skončilo
+            recover("vysílání se přerušilo"); return
+        }
+        val pos = player.currentPosition
+        if (player.isPlaying && pos != lastPos) {
+            lastPos = pos; lastMove = now
+            if (goodSince == 0L) goodSince = now
+            if (now - goodSince > 20_000) retries = 0
+        } else if (now - lastMove > (if (goodSince > 0) 12_000 else 20_000)) recover("stream neodpovídá")
+    }
+
+    /** Naplánuje další pokus: nejdřív stejná adresa, pak druhý typ streamu, pak záložní adresy, s rostoucí pauzou. */
+    private fun recover(why: String) {
+        val ch = current ?: return
+        if (retryJob?.isActive == true) return
+        val urls = listOf(ch.url) + ch.alts
+        val played = goodSince > 0
+        goodSince = 0
+        if (retries >= urls.size * 2 + 2) {
+            player.stop()
+            playerError = "Kanál nejde přehrát ($why)"
+            return
+        }
+        retries++
+        if (!(played && retries == 1)) {
+            if (modeIdx == 0) modeIdx = 1 else { modeIdx = 0; urlIdx = (urlIdx + 1) % urls.size }
+        }
+        retryJob = viewModelScope.launch {
+            delay(minOf(6000L, 300L * retries * retries))
+            if (current?.url == ch.url && player.playWhenReady) startUrl(urls[urlIdx])
+        }
     }
 
     /** Adresy bez koncovky (např. stream.php?ch=Nova) jsou většinou HLS – ExoPlayer je ale nepozná sám. */
@@ -490,6 +541,7 @@ class AppVM(app: Application) : AndroidViewModel(app) {
     }
 
     private fun startUrl(url: String) {
+        lastMove = System.currentTimeMillis(); lastPos = -1
         val hls = (modeIdx == 0) != looksProgressive(url)
         val item = MediaItem.Builder().setUri(url).apply { if (hls) setMimeType(MimeTypes.APPLICATION_M3U8) }.build()
         player.setMediaItem(item)
@@ -601,6 +653,8 @@ class AppVM(app: Application) : AndroidViewModel(app) {
 
     fun play(c: Channel) {
         if (remoteMode && pcInfo != null) { pcPlay(c); return }
+        retryJob?.cancel()
+        retries = 0; goodSince = 0
         current = c
         urlIdx = 0
         modeIdx = 0
@@ -608,7 +662,12 @@ class AppVM(app: Application) : AndroidViewModel(app) {
         startUrl(c.url)
     }
 
-    fun togglePlay() { if (player.isPlaying) player.pause() else player.play() }
+    fun togglePlay() {
+        val c = current
+        if (player.isPlaying) player.pause()
+        else if (c != null && (playerError != null || player.playbackState == Player.STATE_IDLE || player.playbackState == Player.STATE_ENDED)) play(c)
+        else player.play()
+    }
 
     fun toggleMute() {
         muted = !muted

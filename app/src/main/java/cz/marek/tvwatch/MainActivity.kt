@@ -1,6 +1,7 @@
 package cz.marek.tvwatch
 
 import android.app.PictureInPictureParams
+import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.os.Build
 import android.os.Bundle
@@ -20,6 +21,9 @@ class MainActivity : ComponentActivity() {
         setContent { TVTheme(vm.prefs.theme) { App(vm, onPip = { enterPip() }) } }
     }
 
+    /** Některé televize a boxy PiP nemají; volání by tam aplikaci shodilo. */
+    private val hasPip by lazy { packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE) }
+
     private fun pipParams(): PictureInPictureParams {
         val b = PictureInPictureParams.Builder().setAspectRatio(Rational(16, 9))
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -30,13 +34,13 @@ class MainActivity : ComponentActivity() {
     }
 
     fun enterPip() {
-        if (vm.current != null) enterPictureInPictureMode(pipParams())
+        if (vm.current != null && hasPip) runCatching { enterPictureInPictureMode(pipParams()) }
     }
 
     override fun onResume() {
         super.onResume()
         // Android 12+: automatický vstup do PiP při odchodu z aplikace
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) setPictureInPictureParams(pipParams())
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && hasPip) runCatching { setPictureInPictureParams(pipParams()) }
     }
 
     override fun onUserLeaveHint() {
@@ -52,8 +56,14 @@ class MainActivity : ComponentActivity() {
         if (!isInPictureInPictureMode && lifecycle.currentState == Lifecycle.State.CREATED) vm.player.pause()
     }
 
+    override fun onStart() {
+        super.onStart()
+        vm.foreground = true
+    }
+
     override fun onStop() {
         super.onStop()
+        vm.foreground = false
         // Do PiP se aktivita jen pozastaví (onStop nepřijde). Když onStop přijde, aplikace zmizela
         // (Domů, zámek, zavření PiP křížkem) → přehrávání se zastaví, nehraje se dál na pozadí.
         vm.player.pause()

@@ -103,96 +103,99 @@ object Epg {
         }
     }
 
-    fun normId(s: String) = s.trim().lowercase().substringBefore('@')
+    private class LimitStream(ins: InputStream, private var left: Long) : java.io.FilterInputStream(ins) {
+        private fun took(n: Int): Int { if (n > 0) { left -= n; if (left < 0) throw IOException("soubor EPG je příliš velký") }; return n }
+        override fun read(): Int = super.read().also { if (it >= 0) took(1) }
+        override fun read(b: ByteArray, off: Int, len: Int): Int = took(super.read(b, off, len))
+    }
+
+    private fun langRank(l: String?): Int = when ((l ?: "").lowercase().take(2)) { "cs" -> 0; "sk" -> 1; else -> 2 }
 
     /**
-     * Streamově načte XMLTV (i .gz). Kanály XMLTV se přiřadí k našim buď podle id (idKeys),
-     * nebo podle zobrazovaného názvu (nameKeys). Výsledek je pod našimi klíči.
+     * Průběžně čte XMLTV (i .gz) a do [col] předá program jen těch stanic, které některý náš kanál chce.
+     * Text se bere česky, jinak slovensky, jinak první uvedený. Vrací počet kanálů, které dostaly program.
+     * Soubor poškozený uprostřed se využije aspoň po místo chyby.
      */
-    fun parse(
-        raw: InputStream,
-        idKeys: Map<String, String>,
-        nameKeys: Map<String, List<String>>,
-        from: Long, to: Long,
-    ): Map<String, List<Prog>> {
-        val ins = BufferedInputStream(raw)
+    fun parse(raw: InputStream, cc: String, col: EpgMatch.Collector, from: Long, to: Long, active: () -> Boolean = { true }): Int {
+        val ins = BufferedInputStream(raw, 65536)
         ins.mark(4)
         val b0 = ins.read()
         val b1 = ins.read()
         ins.reset()
-        val stream: InputStream = if (b0 == 0x1f && b1 == 0x8b) GZIPInputStream(ins) else ins
+        val stream: InputStream = if (b0 == 0x1f && b1 == 0x8b) GZIPInputStream(ins, 65536) else ins
         val p = Xml.newPullParser()
-        p.setInput(stream, null)
-        val res = HashMap<String, MutableList<Prog>>()
-        val xmlToKeys = HashMap<String, List<String>>()
-        var curId = ""
+        p.setInput(LimitStream(stream, 700_000_000L), null)
+        val wants = HashMap<String, List<Pair<String, Int>>>()
+        val res = LinkedHashMap<String, MutableList<Prog>>()
+        var id = ""
         var names = ArrayList<String>()
-        var ch = ""
-        var keys: List<String> = emptyList()
+        var inProg = false
         var start = 0L
         var stop = 0L
-        var title = ""
-        var desc = ""
-        var ev = p.eventType
-        while (ev != XmlPullParser.END_DOCUMENT) {
-            if (ev == XmlPullParser.START_TAG) {
-                when (p.name) {
-                    "channel" -> { curId = p.getAttributeValue(null, "id") ?: ""; names = ArrayList() }
-                    "display-name" -> names.add(p.nextText())
-                    "programme" -> {
-                        ch = (p.getAttributeValue(null, "channel") ?: "").trim().lowercase()
-                        keys = xmlToKeys[ch] ?: idKeys[normId(ch)]?.let { listOf(it) } ?: emptyList()
-                        start = ts(p.getAttributeValue(null, "start") ?: "")
-                        stop = ts(p.getAttributeValue(null, "stop") ?: "")
-                        title = ""
-                        desc = ""
-                    }
-                    "title" -> if (title.isEmpty()) title = p.nextText()
-                    "desc" -> if (desc.isEmpty()) desc = p.nextText()
-                }
-            } else if (ev == XmlPullParser.END_TAG) {
-                if (p.name == "channel") {
-                    val k = LinkedHashSet<String>()
-                    idKeys[normId(curId)]?.let { k.add(it) }
-                    for (n in names + curId.substringBefore('.')) {
-                        val nn = M3u.norm(n)
-                        if (nn.isEmpty()) continue
-                        nameKeys[nn]?.let { k.addAll(it) }
-                    }
-                    if (k.isEmpty()) {
-                        // poslední možnost: shoda na začátek názvu ("ct1" ↔ "ct1sport"), ale ne "ct2" ↔ "ct24"
-                        for (n in names + curId.substringBefore('.')) {
-                            val nn = M3u.norm(n)
-                            if (nn.length < 3) continue
-                            for ((nk, ks) in nameKeys) {
-                                if (nk.length < 3 || nk == nn) continue
-                                val (a, b) = if (nk.length < nn.length) nk to nn else nn to nk
-                                if (b.startsWith(a) && b.length - a.length <= 3 && !b[a.length].isDigit()) { k.addAll(ks); break }
+        var title = ""; var titleRank = 9
+        var desc = ""; var descRank = 9
+        try {
+            var ev = p.eventType
+            while (ev != XmlPullParser.END_DOCUMENT) {
+                if (ev == XmlPullParser.START_TAG) {
+                    when (p.name) {
+                        "channel" -> { id = p.getAttributeValue(null, "id") ?: ""; names = ArrayList() }
+                        "display-name" -> names.add(p.nextText())
+                        "programme" -> {
+                            if (!active()) return 0
+                            id = p.getAttributeValue(null, "channel") ?: ""
+                            // soubory bez <channel> na začátku: párovat aspoň podle id
+                            val w = wants.getOrPut(id) { col.wants(cc, id, emptyList()) }
+                            start = 0; stop = 0; inProg = false
+                            if (w.isNotEmpty()) {
+                                start = ts(p.getAttributeValue(null, "start") ?: "")
+                                stop = ts(p.getAttributeValue(null, "stop") ?: "")
+                                inProg = start > 0 && stop > start && stop > from && start < to
                             }
-                            if (k.isNotEmpty()) break
+                            title = ""; titleRank = 9; desc = ""; descRank = 9
+                        }
+                        "title" -> if (inProg) {
+                            val r = langRank(p.getAttributeValue(null, "lang"))
+                            val t = p.nextText().trim()
+                            if (r < titleRank && t.isNotEmpty()) { title = t; titleRank = r }
+                        }
+                        "desc" -> if (inProg) {
+                            val r = langRank(p.getAttributeValue(null, "lang"))
+                            val t = p.nextText().trim()
+                            if (r < descRank && t.isNotEmpty()) { desc = t.take(1200); descRank = r }
                         }
                     }
-                    if (k.isNotEmpty()) xmlToKeys[curId.trim().lowercase()] = k.toList()
-                } else if (p.name == "programme") {
-                    if (keys.isNotEmpty() && stop > from && start < to && start > 0) {
-                        val pr = Prog(start, stop, title.trim(), desc.trim())
-                        for (k in keys) res.getOrPut(k) { ArrayList() }.add(pr)
+                } else if (ev == XmlPullParser.END_TAG) {
+                    if (p.name == "channel") {
+                        if (id.isNotEmpty()) wants[id] = col.wants(cc, id, names)
+                    } else if (p.name == "programme" && inProg) {
+                        res.getOrPut(id) { ArrayList() }.add(Prog(start, stop, title, desc))
+                        inProg = false
                     }
                 }
+                ev = p.next()
             }
-            ev = p.next()
+        } catch (e: Exception) {
+            if (res.isEmpty()) throw e
         }
-        res.values.forEach { l -> l.sortBy { it.start } }
-        return res
+        val now = System.currentTimeMillis()
+        val got = HashSet<String>()
+        for ((x, l) in res) {
+            l.sortBy { it.start }
+            val clean = ArrayList<Prog>(l.size)
+            for (pr in l) if (clean.isEmpty() || pr.start >= clean.last().stop - 60_000) clean.add(pr)   // zdvojené pořady vynechat
+            if (clean.last().stop <= now) continue            // starý soubor
+            for ((ck, rank) in wants[x] ?: continue) { col.offer(ck, rank, clean); got += ck }
+        }
+        return got.size
     }
 
-    fun fetch(
-        url: String, idKeys: Map<String, String>, nameKeys: Map<String, List<String>>, from: Long, to: Long,
-    ): Map<String, List<Prog>> {
+    fun fetch(url: String, cc: String, col: EpgMatch.Collector, from: Long, to: Long, active: () -> Boolean = { true }): Int {
         val c = Net.open(url, 30_000)
         try {
             if (c.responseCode !in 200..299) throw IOException("HTTP ${c.responseCode}")
-            return c.inputStream.use { parse(it, idKeys, nameKeys, from, to) }
+            if (c.contentLengthLong > 60_000_000) throw IOException("soubor EPG je příliš velký")
+            return c.inputStream.use { parse(it, cc, col, from, to, active) }
         } finally {
             c.disconnect()
         }
