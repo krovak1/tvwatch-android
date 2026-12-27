@@ -70,6 +70,14 @@ private fun jobItems(m: Map<String, Item>, now: Long): List<JobItem> = m.entries
     }
 }.sortedBy { it.j.ms("start") }
 
+/** Co má server v plánu, jako karty na Domů. */
+fun plannedItems(m: Map<String, Item>, chans: List<Channel>): List<HomeItem> = jobItems(m, System.currentTimeMillis()).filter { it.state != "err" }.mapNotNull { i ->
+    val c = i.j.optJSONObject("ch") ?: return@mapNotNull null
+    val u = c.optString("url")
+    if (i.j.ms("stop") <= System.currentTimeMillis()) null
+    else HomeItem(chans.firstOrNull { it.url == u || u in it.alts } ?: Channel(c.optString("name"), u, logo = c.optString("logo")), Prog(i.j.ms("start"), i.j.ms("stop"), i.j.optString("title"), "", "nahraje server"))
+}
+
 @Composable
 private fun Head(t: String) = Text(t, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 8.dp))
 

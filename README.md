@@ -61,6 +61,11 @@ Stejný designový jazyk jako Stahovač, Strážce, Čistič a TV Watch pro PC: 
   Doma se přehrává přímo ze serveru, jinde z cloudu, kam nahrávku pošleš klepnutím.
 - **Synchronizace** s PC verzí přes pCloud nebo OneDrive (Nastavení → Cloud a server).
 
+## Novinky v 6.1
+- Kontrola kanálů zkouší i samotné video, Domů ukazuje jen ověřené kanály a kanál, který se seká, tři dny nenabízí.
+- Nové řady na Domů: Pozdě večer, Seriály, Pro děti, Dokumenty, Zprávy, Hudba a Naplánované nahrávky.
+- APK má trvalý podpis, další verze se nainstalují přes starou.
+
 ## Podpisový klíč
 Android nainstaluje novou verzi přes starou, jen když mají stejný podpis. Trvalý klíč vytvoří `KLIC-ANDROID.sh` z balíčku,
 uloží ho do `~/.config/tvwatch-klic` a na GitHub jako tajnou proměnnou `TVWATCH_KLIC`. Složku si zálohujte, do repozitáře nepatří.

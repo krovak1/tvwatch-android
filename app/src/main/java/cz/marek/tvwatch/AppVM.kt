@@ -36,6 +36,8 @@ import java.util.concurrent.atomic.AtomicInteger
 
 private data class SrcData(val chans: List<Channel>, val epg: List<String>, val ts: Long, val err: String)
 
+private const val TROUBLE = 3 * 86_400_000L
+
 class AppVM(app: Application) : AndroidViewModel(app) {
     private val store = Store(app)
     init { CrashLog.install(app) }
@@ -60,6 +62,8 @@ class AppVM(app: Application) : AndroidViewModel(app) {
     private var channelIndex: Map<String, Channel> = emptyMap()
     private var headerEpg: List<String> = emptyList()
     val health = mutableStateMapOf<String, Boolean>()
+    /** Roste s každou dávkou výsledků kontroly, aby se Domů přepočítalo. */
+    var healthRev by mutableIntStateOf(0); private set
     var epg by mutableStateOf<Map<String, List<Prog>>>(emptyMap()); private set
     var nowMs by mutableLongStateOf(System.currentTimeMillis()); private set
     private var epgTs = 0L
@@ -352,6 +356,7 @@ class AppVM(app: Application) : AndroidViewModel(app) {
         val urls = channels.sortedBy { c ->
             when { c.url in favs -> 0; Sources.normCc(c.country) in setOf("CZ", "SK") -> 1; else -> 2 }
         }.map { it.url }
+        val altsOf = channels.associate { it.url to it.alts }
         if (urls.isEmpty()) return
         status = "Kontrola funkčnosti kanálů…"
         val next = AtomicInteger(0)
@@ -360,7 +365,7 @@ class AppVM(app: Application) : AndroidViewModel(app) {
         fun flush() {
             val snap = HashMap(batch)
             for ((k, v) in snap) batch.remove(k, v)
-            if (snap.isNotEmpty()) health.putAll(snap)
+            if (snap.isNotEmpty()) { health.putAll(snap); healthRev++ }
             progress = done.get() to urls.size
         }
         progress = 0 to urls.size
@@ -373,6 +378,11 @@ class AppVM(app: Application) : AndroidViewModel(app) {
                         if (i >= urls.size) break
                         val r = Health.check(urls[i])
                         if (r != null) batch[urls[i]] = r
+                        if (r == false) for (alt in altsOf[urls[i]].orEmpty()) {      // hlavní adresa nejde: vyzkoušet záložní, po kontrole se prohodí
+                            val x = Health.check(alt) ?: continue
+                            batch[alt] = x
+                            if (x) break
+                        }
                         done.incrementAndGet()
                     }
                 }
@@ -520,7 +530,26 @@ class AppVM(app: Application) : AndroidViewModel(app) {
             lastPos = pos; lastMove = now
             if (goodSince == 0L) goodSince = now
             if (now - goodSince > 20_000) retries = 0
+            val u = current?.url
+            if (now - goodSince > 300_000 && u != null && u in prefs.trouble) update { it.copy(trouble = it.trouble - u) }      // pět minut bez výpadku
         } else if (now - lastMove > (if (goodSince > 0) 12_000 else 20_000)) recover("stream neodpovídá")
+    }
+
+    private var drops: List<Long> = emptyList()
+
+    /** Kanál, který nejde pustit nebo během deseti minut třikrát vypadne, se na pár dní přestane nabízet na Domů. */
+    private fun noteDrop(final: Boolean) {
+        val now = System.currentTimeMillis()
+        drops = drops.filter { now - it < 600_000 } + now
+        val u = current?.url ?: return
+        if ((final || drops.size >= 3) && vod == null) update { p -> p.copy(trouble = p.trouble.filterValues { now - it < TROUBLE } + (u to now)) }
+    }
+
+    /** Pro Domů: kanály ověřené kontrolou, které se v posledních dnech nesekaly. */
+    fun playable(): Set<String> {
+        val now = System.currentTimeMillis()
+        val bad = prefs.trouble.filterValues { now - it < TROUBLE }.keys
+        return health.filter { it.value && it.key !in bad }.keys.toSet()
     }
 
     /** Naplánuje další pokus: nejdřív stejná adresa, pak druhý typ streamu, pak záložní adresy, s rostoucí pauzou. */
@@ -535,9 +564,12 @@ class AppVM(app: Application) : AndroidViewModel(app) {
         val urls = listOf(ch.url) + ch.alts
         val played = goodSince > 0
         goodSince = 0
+        noteDrop(false)
         if (retries >= urls.size * 2 + 2) {
             player.stop()
             playerError = "Kanál nejde přehrát ($why)"
+            health[ch.url] = false
+            noteDrop(true)
             return
         }
         retries++
@@ -943,6 +975,7 @@ class AppVM(app: Application) : AndroidViewModel(app) {
         modeIdx = 0
         playerError = null
         vod = null
+        drops = emptyList()
         startUrl(c.url)
         if (!prefs.recOnly) sync.state.put("seen:" + c.url to Sync.chan(c))
         if (prefs.recent.firstOrNull() != c.url) update { it.copy(recent = (listOf(c.url) + it.recent.filter { u -> u != c.url }).take(24)) }

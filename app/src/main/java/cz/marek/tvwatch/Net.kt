@@ -48,6 +48,39 @@ object Net {
 }
 
 object Health {
+    /** Přečte začátek odpovědi; u videa stačí kousek, playlist se přečte celý. */
+    private fun InputStream.head(max: Int): ByteArray {
+        val out = java.io.ByteArrayOutputStream()
+        val buf = ByteArray(8192)
+        while (out.size() < max) {
+            val n = read(buf)
+            if (n <= 0) break
+            out.write(buf, 0, n)
+            if (out.size() >= 1500 && !String(out.toByteArray(), 0, minOf(out.size(), 4096), Charsets.ISO_8859_1).contains("#EXT")) break
+        }
+        return out.toByteArray()
+    }
+
+    private fun <T> get(url: String, max: Int, f: (ByteArray, HttpURLConnection) -> T): T {
+        val c = Net.open(url, 6_000)
+        try {
+            if (c.responseCode !in 200..299) throw IOException("HTTP ${c.responseCode}")
+            return c.inputStream.use { f(it.head(max), c) }
+        } finally { c.disconnect() }
+    }
+
+    /** Playlist nestačí: musí z něj jít stáhnout i kousek videa (nefunkční kanály často vrací playlist bez obrazu). */
+    private fun plays(text: String, base: String, depth: Int): Boolean {
+        val l = text.lines().map { it.trim() }.filter { it.isNotEmpty() }
+        if (l.any { it.startsWith("#EXT-X-KEY") && (it.contains("SAMPLE-AES") || it.contains("widevine", true) || it.contains("playready", true)) }) return false      // chráněné vysílání
+        val variants = l.indices.filter { l[it].startsWith("#EXT-X-STREAM-INF") && it + 1 < l.size && !l[it + 1].startsWith("#") }.map { l[it + 1] }
+        if (variants.isNotEmpty()) return depth < 2 && variants.take(2).any { v ->
+            try { get(URL(URL(base), v).toString(), 400_000) { b, c -> plays(String(b, Charsets.UTF_8), c.url.toString(), depth + 1) } } catch (_: IOException) { false }
+        }
+        val seg = l.lastOrNull { !it.startsWith("#") } ?: return false
+        return get(URL(URL(base), seg).toString(), 1500) { b, c -> b.size >= 188 && !(c.contentType ?: "").startsWith("text/html", true) }
+    }
+
     /** true = funguje, false = nefunguje, null = nelze ověřit (rtmp, udp, rtsp …). */
     fun check(url: String): Boolean? {
         if (!url.startsWith("http://", true) && !url.startsWith("https://", true)) return null
@@ -59,15 +92,12 @@ object Health {
                     if (code in listOf(401, 403, 404, 410, 451)) return false
                     if (code !in 200..299) continue
                     val ctype = (c.contentType ?: "").lowercase()
-                    val buf = ByteArray(4096)
-                    val n = c.inputStream.read(buf)
-                    if (n <= 0) return false
-                    val head = String(buf, 0, n, Charsets.ISO_8859_1)
-                    return if (url.contains(".m3u8", true) || ctype.contains("mpegurl")) {
-                        head.contains("#EXTM3U") || head.contains("#EXT-X")
-                    } else {
-                        !ctype.startsWith("text/html")
-                    }
+                    val head = c.inputStream.use { it.head(400_000) }
+                    if (head.isEmpty()) return false
+                    val text = String(head, Charsets.UTF_8)
+                    if (!text.take(4096).contains("#EXTM3U") && !text.take(4096).contains("#EXT-X"))
+                        return !url.contains(".m3u8", true) && !ctype.contains("mpegurl") && !ctype.startsWith("text/html")
+                    if (plays(text, c.url.toString(), 0)) return true
                 } finally {
                     c.disconnect()
                 }

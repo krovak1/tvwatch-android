@@ -61,17 +61,21 @@ fun HomeContent(vm: AppVM, onLong: (Channel) -> Unit, onProgram: (Channel, Prog?
     val m = vm.shared
     val lay = vm.prefs.homeRows
     var edit by remember { mutableStateOf(false) }
-    LaunchedEffect(chans, epg, favs, recent, now, m, lay) {
-        val dead = vm.health.filter { !it.value }.keys.toSet()
+    val trouble = vm.prefs.trouble
+    var good by remember { mutableStateOf<Set<String>?>(null) }
+    LaunchedEffect(chans, epg, favs, recent, now, m, lay, vm.healthRev, trouble) {
+        val ok = vm.playable()
+        good = ok
         rows = withContext(Dispatchers.Default) {
-            Home.rows(favs, recent, chans, { it in dead }, { epg[EpgMatch.chanKey(it)] }, System.currentTimeMillis(), lay,
-                recItems(m).map { HomeItem(Channel(it.ch.ifEmpty { it.name }, "vid:" + it.id), Prog(it.time - it.v.optInt("dur").coerceAtLeast(60) * 1000L, it.time, it.name, "")) })
+            Home.rows(favs, recent, chans, { it !in ok }, { epg[EpgMatch.chanKey(it)] }, System.currentTimeMillis(), lay,
+                recItems(m).map { HomeItem(Channel(it.ch.ifEmpty { it.name }, "vid:" + it.id), Prog(it.time - it.v.optInt("dur").coerceAtLeast(60) * 1000L, it.time, it.name, "")) },
+                plannedItems(m, chans))
         }
     }
     val day = remember(now / 60_000) { SimpleDateFormat("EEEE d. MMMM", Locale("cs")).format(Date(now)) }
     val hello = remember(now / 60_000) { Home.greeting(Calendar.getInstance().get(Calendar.HOUR_OF_DAY)) }
     val last = rows.firstOrNull { it.key == "recent" }?.items?.firstOrNull()?.ch
-    val hero = if (vm.current != null) null else last ?: rows.firstOrNull()?.items?.firstOrNull()?.ch ?: chans.firstOrNull()
+    val hero = if (vm.current != null) null else last ?: chans.firstOrNull { good?.contains(it.url) == true }
 
     LazyColumn(modifier, contentPadding = PaddingValues(0.dp, 10.dp, 0.dp, 20.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
         item(key = "head") {
@@ -85,9 +89,11 @@ fun HomeContent(vm: AppVM, onLong: (Channel) -> Unit, onProgram: (Channel, Prog?
         }
         // co hraje, je vidět v přehrávači nad tím; karta se nabízí, jen když nehraje nic
         if (hero != null) item(key = "hero") { Hero(vm, hero, if (last != null) "POKRAČOVAT" else "ZAČNĚTE TŘEBA TADY") { onProgram(hero, null) } }
-        if (chans.isEmpty() || epg.isEmpty()) item(key = "hint") {
+        val checking = chans.isNotEmpty() && good != null && hero == null && vm.current == null
+        if (chans.isEmpty() || epg.isEmpty() || checking) item(key = "hint") {
             Text(
                 if (chans.isEmpty()) (if (vm.busy) "Kanály se načítají…" else "Zatím tu nejsou žádné kanály. Zkus v Nastavení zkontrolovat zdroje.")
+                else if (checking) "Ověřuji, které kanály fungují. Postupně se tu objeví."
                 else if (vm.epgBusy) "Televizní program se načítá, za chvíli se tu ukáže, co právě běží a co bude večer."
                 else "Televizní program se zatím nepodařilo načíst.",
                 Modifier.padding(horizontal = 14.dp), color = Dim, fontSize = 13.sp,

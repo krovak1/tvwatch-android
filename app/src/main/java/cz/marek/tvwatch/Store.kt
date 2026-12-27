@@ -36,6 +36,7 @@ class Store(private val ctx: Context) {
         o.put("filter", filterToJson(p.filter))
         o.put("updateOnStart", p.updateOnStart).put("hideDead", p.hideDead).put("epgCountries", p.epgCountries)
         o.put("browsed", p.browsed.toJson()).put("theme", p.theme).put("recent", p.recent.toJson()).put("cloud", p.cloud).put("recOnly", p.recOnly)
+        o.put("trouble", JSONObject().also { t -> p.trouble.forEach { (k, v) -> t.put(k, v) } })
         o.put("homeRows", JSONArray().also { a -> p.homeRows.forEach { (k, on) -> a.put(JSONArray().put(k).put(on)) } })
         o.put("pcHost", p.pcHost).put("pcPort", p.pcPort).put("pcPin", p.pcPin).put("pcName", p.pcName)
         sp.edit().putString("prefs", o.toString()).apply()
@@ -63,6 +64,7 @@ class Store(private val ctx: Context) {
             browsed = o.optJSONArray("browsed")?.strings() ?: emptyList(),
             recent = o.optJSONArray("recent")?.strings() ?: emptyList(),
             theme = o.optString("theme", "dark"),
+            trouble = o.optJSONObject("trouble")?.let { t -> t.keys().asSequence().associateWith { t.optLong(it) } } ?: emptyMap(),
             cloud = o.optString("cloud"), recOnly = o.optBoolean("recOnly"),
             homeRows = Home.rowsFrom(o.optJSONArray("homeRows")),
             pcHost = o.optString("pcHost"), pcPort = o.optInt("pcPort", PcRemote.HTTP_PORT),

@@ -56,6 +56,7 @@ data class Prefs(
     val theme: String = "dark",                  // dark / light / mussel
     val recent: List<String> = emptyList(),     // naposledy sledované (adresy), nejnovější první
     val cloud: String = "",                      // "" = připojený, "pc", "od", "off"
+    val trouble: Map<String, Long> = emptyMap(), // kanály, které se při sledování sekaly: adresa → kdy
     val recOnly: Boolean = false,                // sdílet jen nahrávky
     val homeRows: List<Pair<String, Boolean>> = emptyList(),   // rozložení Domů
     val browsed: List<String> = emptyList(),   // země otevřené v Seznamech (zdroj se zapne sám)

@@ -15,11 +15,41 @@ object Home {
     private const val LIMIT = 24
     private const val HOUR = 3600_000L
     private const val SOON = 45 * 60_000L
-    private val FILM = Regex("\\b(film|filmy|movie|movies|feature film|kino)\\b", RegexOption.IGNORE_CASE)
-    private val SPORT = Regex("\\b(sport|sporty|sports|fotbal|futbal|football|soccer|hokej|hockey|tenis|tennis)\\b", RegexOption.IGNORE_CASE)
+    private fun w(x: String) = "(?:^|[^a-z0-9])(?:$x)(?:$|[^a-z0-9])"
+    /** Žánr podle programu, v pořadí, v jakém se zkouší (na textu bez diakritiky). */
+    private val GENRES = listOf(
+        "sport" to "sport|fotbal|futbal|football|soccer|hokej|hockey|tenis|tennis|atletik|cyklist|biatlon|lyzov",
+        "kids" to "detsk|deti|pohadk|rozpravk|kids|children|animovan|cartoon",
+        "docs" to "dokument|documentar|prirod|cestopis|nature",
+        "series" to "serial|series|sitcom|soap|telenovel",
+        "film" to w("film|filmy|movie|movies|kino|drama|komedie|thriller|western"),
+        "news" to "zprav|spravod|news|publicist|aktualit",
+        "music" to "hudb|hudobn|music|koncert").map { it.first to Regex(it.second) }
+    /** Když program žánr neuvádí, rozhodne zaměření kanálu. */
+    private val CHANNELS = listOf(
+        "sport" to "sport|arena",
+        "kids" to "decko|ct ?:d|jojko|disney|nick|minimax|kids|junior|" + w("rik"),
+        "docs" to "docu|dokument|discovery|history|viasat|spektrum|national geo|nat geo|travel",
+        "film" to "cinema|film|kino|movie",
+        "news" to "news|zpravy|ta3|cnn|24(?:$|[^0-9])",
+        "music" to "ocko|music|hudba|slagr|rebel|mtv|" + w("hit")).map { it.first to Regex(it.second) }
+    private val marks = Regex("\\p{Mn}+")
+    private val known = java.util.concurrent.ConcurrentHashMap<String, String>()
+    private val GENRE_ROWS = listOf("film", "series", "sport", "kids", "docs", "news", "music")
 
-    val TITLES = linkedMapOf("now" to "Právě běží", "rec" to "Nahrávky ze serveru", "fav" to "Oblíbené kanály", "evening" to "Večer v televizi",
-        "film" to "Filmy", "sport" to "Sport", "soon" to "Začíná za chvíli", "recent" to "Naposledy sledované")
+    private fun match(s: String, chan: Boolean): String = known.getOrPut("$chan$s") {
+        val p = java.text.Normalizer.normalize(s.lowercase(), java.text.Normalizer.Form.NFD).replace(marks, "")
+        (if (chan) CHANNELS else GENRES).firstOrNull { it.second.containsMatchIn(p) }?.first ?: ""
+    }
+
+    fun genre(name: String, p: Prog): String {
+        val g = if (p.cat.isNotEmpty()) match(p.cat, false) else match(name, true)
+        return if (g == "film" && p.stop - p.start < HOUR) "" else g
+    }
+
+    val TITLES = linkedMapOf("now" to "Právě běží", "fav" to "Oblíbené kanály", "soon" to "Začíná za chvíli", "rec" to "Nahrávky ze serveru", "evening" to "Večer v televizi",
+        "late" to "Pozdě večer", "film" to "Filmy", "series" to "Seriály", "sport" to "Sport", "kids" to "Pro děti", "docs" to "Dokumenty", "news" to "Zprávy", "music" to "Hudba",
+        "plan" to "Naplánované nahrávky", "recent" to "Naposledy sledované")
 
     fun rowsFrom(a: JSONArray?): List<Pair<String, Boolean>> = (0 until (a?.length() ?: 0)).mapNotNull { i -> a!!.optJSONArray(i)?.let { it.optString(0) to it.optBoolean(1, true) } }
 
@@ -48,46 +78,53 @@ object Home {
         return c.timeInMillis to tomorrow
     }
 
-    /** programs vrací program kanálu (nebo null); kanály se stejným programem se ukážou jednou. */
+    /** dead = kanál teď nefunguje nebo není ověřený; na Domů se neukáže v žádné řadě. programs vrací program kanálu (nebo null); kanály se stejným programem se ukážou jednou. */
     fun rows(favs: List<String>, recent: List<String>, chans: List<Channel>, dead: (String) -> Boolean, programs: (Channel) -> List<Prog>?, now: Long,
-        layout: List<Pair<String, Boolean>> = emptyList(), recs: List<HomeItem> = emptyList()): List<HomeRow> {
+        layout: List<Pair<String, Boolean>> = emptyList(), recs: List<HomeItem> = emptyList(), plan: List<HomeItem> = emptyList()): List<HomeRow> {
         val live = HashMap<String, Channel>()
         for (c in chans) { live[c.url] = c; c.alts.forEach { live.putIfAbsent(it, c) } }
-        val fav = favs.mapNotNull { live[it] }.distinctBy { it.url }
-        val rec = recent.mapNotNull { live[it] }.distinctBy { it.url }
+        val fav = favs.mapNotNull { live[it] }.distinctBy { it.url }.filter { !dead(it.url) }
+        val rec = recent.mapNotNull { live[it] }.distinctBy { it.url }.filter { !dead(it.url) }
         val rest = chans.filter { !dead(it.url) }.sortedBy { when (it.country.uppercase()) { "CZ" -> 0; "SK" -> 1; else -> 2 } }
         val order = (fav + rec + rest).distinctBy { it.url }
 
         val (e0, tomorrow) = evening(now)
         val e1 = e0 + 2 * HOUR
+        val e2 = e1 + 5 * HOUR / 2
         val nowR = ArrayList<HomeItem>(); val soon = ArrayList<HomeItem>(); val eve = ArrayList<HomeItem>()
-        val film = ArrayList<HomeItem>(); val sport = ArrayList<HomeItem>()
+        val lateL = ArrayList<HomeItem>()
+        val genres = GENRE_ROWS.associateWith { ArrayList<HomeItem>() }
         val used = java.util.IdentityHashMap<List<Prog>, Boolean>()
         for (c in order) {
             val list = programs(c) ?: continue
             if (list.isEmpty() || used.put(list, true) != null) continue
             var best: Prog? = null
+            var late: Prog? = null
             var hasSoon = false
+            val count = HashMap<String, Int>()
             for (p in list) {
                 if (p.stop <= now) continue
-                if (p.start > now + 24 * HOUR && p.start >= e1) break
+                if (p.start > now + 24 * HOUR && p.start >= e2) break
                 if (p.start <= now) nowR += HomeItem(c, p)
                 else if (p.start <= now + SOON && !hasSoon) { hasSoon = true; soon += HomeItem(c, p) }
                 if (p.start in e0 until e1 && (best == null || p.stop - p.start > best.stop - best.start)) best = p
-                if (p.start < now + 24 * HOUR && p.cat.isNotEmpty()) {
-                    if (FILM.containsMatchIn(p.cat) && p.stop - p.start >= HOUR) film += HomeItem(c, p)
-                    else if (SPORT.containsMatchIn(p.cat)) sport += HomeItem(c, p)
+                if (p.start in e1 until e2 && (late == null || p.stop - p.start > late.stop - late.start)) late = p
+                if (p.start < now + 24 * HOUR) {
+                    val g = genre(c.name, p)
+                    // nejvýš tři pořady z jednoho kanálu, ať je z čeho vybírat
+                    if (g.isNotEmpty() && (count[g] ?: 0) < 3) { count[g] = (count[g] ?: 0) + 1; genres.getValue(g) += HomeItem(c, p) }
                 }
             }
             if (best != null) eve += HomeItem(c, best)
+            if (late != null) lateL += HomeItem(c, late)
         }
-        for (l in listOf(soon, film, sport)) l.sortBy { it.prog!!.start }
+        for (l in genres.values + listOf(soon)) l.sortBy { it.prog!!.start }
         val all = listOf(
             HomeRow("now", "Právě běží", nowR), HomeRow("rec", "Nahrávky ze serveru", recs), HomeRow("fav", "Oblíbené kanály", fav.map { HomeItem(it, null) }),
             HomeRow("evening", if (tomorrow) "Zítra večer v televizi" else "Dnes večer v televizi", eve),
-            HomeRow("film", "Filmy", film), HomeRow("sport", "Sport", sport), HomeRow("soon", "Začíná za chvíli", soon),
+            HomeRow("late", TITLES.getValue("late"), lateL), HomeRow("plan", TITLES.getValue("plan"), plan), HomeRow("soon", "Začíná za chvíli", soon),
             HomeRow("recent", "Naposledy sledované", rec.map { HomeItem(it, null) }),
-        ).associateBy { it.key }
+        ).plus(genres.map { (k, l) -> HomeRow(k, TITLES.getValue(k), l) }).associateBy { it.key }
         return layout(layout).mapNotNull { (k, on) -> all[k].takeIf { on } }.filter { it.items.isNotEmpty() }.map { r -> HomeRow(r.key, r.title, r.items.distinctBy { it.key }.take(LIMIT)) }
     }
 }

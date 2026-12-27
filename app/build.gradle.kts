@@ -12,8 +12,8 @@ android {
         applicationId = "cz.marek.tvwatch"
         minSdk = 26
         targetSdk = 35
-        versionCode = 15
-        versionName = "6.0.1"
+        versionCode = 16
+        versionName = "6.1"
     }
 
     // Trvalý klíč: GitHub ho má v tajné proměnné TVWATCH_KLIC, do repozitáře nepatří. Jen se stejným klíčem jde nová verze nainstalovat přes starou.
