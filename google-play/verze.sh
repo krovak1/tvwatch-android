@@ -3,7 +3,7 @@ set -euo pipefail
 trap 'echo "::error::Řádek $LINENO"' ERR
 V=$(jq -er .version google-play/ukol.json)
 [[ "$V" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
-B=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+B="$ANDROID_HOME/build-tools/35.0.0"
 mkdir -p "$RUNNER_TEMP/old"
 gh release download "$OLD_TAG" -p "$OLD_FILE" -D "$RUNNER_TEMP/old"
 old="$RUNNER_TEMP/old/$OLD_FILE"
