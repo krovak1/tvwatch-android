@@ -1,0 +1,12 @@
+Přehrávač televizních kanálů z playlistů M3U, veřejných i vašich vlastních.
+
+• Vlastní adresa playlistu nebo veřejné seznamy podle země a jazyka
+• Program: co běží teď a co bude dál
+• Oblíbené a vlastní seznamy kanálů
+• Kontrola, které kanály fungují
+• Filtry, řazení a hledání
+• Volba zvuku a titulků, celá obrazovka
+
+Aplikace sama žádné vysílání neposkytuje ani nehostuje, jen přehrává adresy z playlistů.
+
+Aplikace je zdarma, bez reklam a nákupů. Zdrojový kód: github.com/krovak1/tvwatch-android
