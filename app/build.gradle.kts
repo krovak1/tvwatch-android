@@ -6,12 +6,12 @@ plugins {
 
 android {
     namespace = "cz.marek.tvwatch"
-    compileSdk = 35
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "cz.marek.tvwatch"
         minSdk = 26
-        targetSdk = 35
+        targetSdk = 36
         versionCode = 16
         versionName = "6.1"
     }
